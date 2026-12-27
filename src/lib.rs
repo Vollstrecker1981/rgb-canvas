@@ -1,6 +1,7 @@
 //! Kern von rgb-canvas: alles außer der Oberfläche.
 
 pub mod backend;
+pub mod claude_setup;
 pub mod config;
 pub mod control;
 pub mod effects;
@@ -9,6 +10,7 @@ pub mod ha;
 pub mod helpers;
 pub mod lamps;
 pub mod layout;
+pub mod mcp;
 pub mod remote;
 pub mod service;
 pub mod web;

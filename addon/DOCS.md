@@ -21,6 +21,15 @@ Der Dienst legt vier Helfer an, die du wie jede andere Entität nutzen kannst:
 | rgb-canvas Helligkeit | 0 bis 100 % |
 | rgb-canvas Tempo | 10 bis 300 % |
 
+## Claude das Licht steuern lassen
+
+Mit Claude Code oder Claude Desktop am PC:
+
+1. In der gekoppelten PC-App: **Geräte → Dienst ohne PC → Claude einrichten**.
+2. Claude neu starten und zum Beispiel sagen: „Mach Lava mit 40 %“ oder „Licht aus“.
+
+Die App-Datei danach nicht verschieben, sonst noch einmal **Claude einrichten**.
+
 ## Gut zu wissen
 
 - Solange die App gekoppelt ist, steuert nur der Dienst die Lampen.

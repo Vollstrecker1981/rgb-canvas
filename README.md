@@ -13,7 +13,7 @@ Lampen aus **Home Assistant** folgen den Effekten. PC-Geräte (Tastatur, Maus, L
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
 - [x] Dienst ohne PC als Home-Assistant-Add-on
 - [x] Lampen über Home Assistant
-- [ ] MCP-Server
+- [x] MCP-Server für Claude Code und Claude Desktop
 - [x] AppImage zum Herunterladen (Testversion)
 - [x] Einrichten: Möbel und Geräte hinzufügen, verschieben, löschen
 - [x] Grundriss (auch L-Form und schräge Wände) und Raumgröße einstellen
@@ -76,6 +76,18 @@ https://github.com/Vollstrecker1981/rgb-canvas
 4. In der PC-App: **Geräte → Dienst ohne PC → Koppeln**.
 
 Der Dienst legt vier Helfer für Automationen an (Lampen, Effekt, Helligkeit, Tempo).
+
+**Claude das Licht steuern lassen (MCP)**
+
+Voraussetzung: Der Dienst läuft und die App ist gekoppelt.
+
+1. Die App-Datei an einen Ort legen, an dem sie bleibt.
+2. **Geräte → Dienst ohne PC → Claude einrichten**. Das trägt die App bei Claude Code und Claude
+   Desktop ein (bei Claude Desktop mit Sicherungskopie der Einstellungsdatei).
+3. Claude neu starten. Beispiele: „Was leuchtet gerade?“, „Alles warmes Orange“, „Mach Lava mit
+   40 %“, „Sofa Light aus“, „Welche Lampe ist Moodlight 1?“
+
+Claude startet dafür `rgb-canvas mcp`. Das geht nur im Heimnetz und braucht die App nicht offen.
 
 **Raum einrichten**
 

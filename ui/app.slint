@@ -48,6 +48,8 @@ export component AppWindow inherits Window {
     in property <string> service-url;
     callback pair(string, string);
     callback unpair();
+    in property <string> claude-message;
+    callback setup-claude();
     in property <string> version;
     out property <length> view-width;
     out property <length> view-height;
@@ -118,14 +120,20 @@ export component AppWindow inherits Window {
                     alignment: center;
                     Button { text: "Geräte"; current: root.page == 1; clicked => { root.page = 1; } }
                 }
-                Label {
-                    // Im schmalen Fenster lieber nichts als ein abgeschnittener Satz.
-                    text: root.width < 1100px ? "" : root.note;
-                    overflow: elide;
-                    color: Theme.muted;
-                    font-size: 13px;
-                    horizontal-alignment: center;
+                // Im schmalen Fenster lieber nichts als ein abgeschnittener Satz. Der
+                // Rahmen nimmt den freien Platz; sein Inhalt ändert die Breite nicht.
+                Rectangle {
                     horizontal-stretch: 1;
+                    Label {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: parent.width > 160px;
+                        text: root.note;
+                        overflow: elide;
+                        color: Theme.muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                    }
                 }
                 Label { text: "Helligkeit"; color: Theme.muted; }
                 VerticalLayout {
@@ -237,6 +245,8 @@ export component AppWindow inherits Window {
             service-url: root.service-url;
             pair(u, k) => { root.pair(u, k); }
             unpair => { root.unpair(); }
+            claude-message: root.claude-message;
+            setup-claude => { root.setup-claude(); }
             set-enabled(i, on) => { root.enable-device(i, on); }
             identify(i) => { root.identify-device(i); }
         }

@@ -11,6 +11,14 @@ use crate::control::Command;
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceState {
+    pub name: String,
+    /// Mit einer echten Lampe verbunden.
+    pub lamp: bool,
+    pub on: bool,
+}
+
 /// Was der Dienst an Webseite und App meldet.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Report {
@@ -29,6 +37,9 @@ pub struct Report {
     pub message: String,
     /// Mit Home Assistant verbundene Lampen im Raum.
     pub lamps: usize,
+    /// Fehlt bei älteren Versionen des Dienstes.
+    #[serde(default)]
+    pub devices: Vec<DeviceState>,
 }
 
 impl Report {
@@ -46,6 +57,15 @@ impl Report {
             connected: false,
             message: String::new(),
             lamps: scene.devices.iter().filter(|d| d.lamp.is_some()).count(),
+            devices: scene
+                .devices
+                .iter()
+                .map(|d| DeviceState {
+                    name: d.info.name.clone(),
+                    lamp: d.lamp.is_some(),
+                    on: d.enabled,
+                })
+                .collect(),
         }
     }
 
@@ -60,6 +80,11 @@ impl Report {
         scene.power = self.power;
         scene.lamps_on = self.lamps_on;
         scene.phase = self.phase;
+        for state in &self.devices {
+            if let Some(d) = scene.devices.iter_mut().find(|d| d.info.name == state.name) {
+                d.enabled = state.on;
+            }
+        }
     }
 }
 
@@ -71,6 +96,17 @@ pub fn command(scene: &mut Scene, command: Command) {
     scene.apply(command);
 }
 
+/// Ein einzelnes Gerät schalten; unbekannte Namen gibt es als `false` zurück.
+pub fn enable(scene: &mut Scene, name: &str, on: bool) -> bool {
+    match scene.devices.iter_mut().find(|d| d.info.name == name) {
+        Some(device) => {
+            device.enabled = on;
+            true
+        }
+        None => false,
+    }
+}
+
 /// Raum, Möbel und Geräte der App übernehmen; der Lichtzustand bleibt.
 pub fn take_room(scene: &mut Scene, mut settings: Settings) {
     settings.effect = scene.effect;
@@ -80,6 +116,19 @@ pub fn take_room(scene: &mut Scene, mut settings: Settings) {
     settings.power = scene.power;
     let mut fresh = Scene::new(FakeBackend.devices());
     settings.apply(&mut fresh);
+    // Ein und aus gehört zum Lichtzustand, sobald der Dienst den Raum kennt.
+    if scene.has_room {
+        for device in &mut fresh.devices {
+            if let Some(old) = scene
+                .devices
+                .iter()
+                .find(|d| d.info.name == device.info.name)
+            {
+                device.enabled = old.enabled;
+            }
+        }
+    }
+    scene.has_room = true;
     scene.room = fresh.room;
     scene.furniture = fresh.furniture;
     scene.devices = fresh.devices;
@@ -92,6 +141,8 @@ pub fn take_room(scene: &mut Scene, mut settings: Settings) {
 struct Stored {
     settings: Settings,
     lamps_on: bool,
+    #[serde(default)]
+    has_room: bool,
 }
 
 /// Speichert in `dienst-stand.json`, sobald sich etwas geändert hat.
@@ -106,6 +157,7 @@ impl Store {
         if let Some(stored) = config::load_private::<Stored>(&path) {
             stored.settings.apply(scene);
             scene.lamps_on = stored.lamps_on;
+            scene.has_room = stored.has_room;
         }
         Store {
             path,
@@ -119,6 +171,7 @@ impl Store {
             Stored {
                 settings: Settings::capture(&scene, None),
                 lamps_on: scene.lamps_on,
+                has_room: scene.has_room,
             }
         };
         let Ok(text) = serde_json::to_string(&stored) else {
@@ -185,6 +238,19 @@ mod tests {
         app.remove_device(app.devices.len() - 1);
         take_room(&mut service, Settings::capture(&app, None));
         assert_eq!(service.devices.len(), app.devices.len());
+    }
+
+    #[test]
+    fn switched_off_devices_stay_off_when_the_app_sends_its_room() {
+        let app = scene();
+        let mut service = scene();
+        take_room(&mut service, Settings::capture(&app, None));
+        assert!(enable(&mut service, "Maus", false));
+        assert!(!enable(&mut service, "Toaster", false));
+        take_room(&mut service, Settings::capture(&app, None));
+        let mut preview = scene();
+        Report::capture(&service).show_in(&mut preview);
+        assert!(!preview.devices[1].enabled);
     }
 
     #[test]

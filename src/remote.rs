@@ -30,7 +30,85 @@ enum Order {
     Unpair,
     Send(Command),
     Identify(String),
+    Enable(String, bool),
     Stop,
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(ANSWER))
+        .http_status_as_error(false)
+        .proxy(None)
+        .build()
+        .into()
+}
+
+/// Die Schnittstelle eines gekoppelten Dienstes.
+pub struct Api {
+    agent: ureq::Agent,
+    pairing: Pairing,
+}
+
+impl Api {
+    pub fn new(pairing: Pairing) -> Api {
+        Api {
+            agent: agent(),
+            pairing,
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<String, String> {
+        let url = format!("{}{path}", base_url(&self.pairing.url));
+        let key = format!("Bearer {}", self.pairing.key.trim());
+        let sent = match body {
+            None => self.agent.get(&url).header("Authorization", &key).call(),
+            Some(body) => if method == "PUT" {
+                self.agent.put(&url)
+            } else {
+                self.agent.post(&url)
+            }
+            .header("Authorization", &key)
+            .header("Content-Type", "application/json")
+            .send(body),
+        };
+        let mut response = sent.map_err(|e| format!("Der Dienst ist nicht erreichbar. ({e})"))?;
+        match response.status().as_u16() {
+            200 => response
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| format!("Antwort unlesbar. ({e})")),
+            401 => Err("Der Kopplungsschlüssel stimmt nicht.".into()),
+            // Ein Gerät, das der Dienst noch nicht kennt, ist kein Fehler.
+            404 if path == "/api/identify" || path == "/api/enable" => Ok(String::new()),
+            code => Err(format!("Der Dienst antwortet mit Fehler {code}.")),
+        }
+    }
+
+    pub fn report(&self) -> Result<Report, String> {
+        let text = self.request("GET", "/api/state", None)?;
+        serde_json::from_str(&text)
+            .map_err(|_| "Unter dieser Adresse läuft nicht der rgb-canvas-Dienst.".into())
+    }
+
+    pub fn send(&self, command: Command) -> Result<(), String> {
+        self.request("POST", "/api/command", Some(json!(command).to_string()))
+            .map(drop)
+    }
+
+    pub fn set_enabled(&self, name: &str, on: bool) -> Result<(), String> {
+        let body = json!({"name": name, "on": on}).to_string();
+        self.request("POST", "/api/enable", Some(body)).map(drop)
+    }
+
+    pub fn blink(&self, name: &str) -> Result<(), String> {
+        let body = json!({ "name": name }).to_string();
+        self.request("POST", "/api/identify", Some(body)).map(drop)
+    }
+
+    fn put_room(&self, room: &str) -> Result<(), String> {
+        self.request("PUT", "/api/room", Some(room.into()))
+            .map(drop)
+    }
 }
 
 /// Griff der Oberfläche auf die Kopplung.
@@ -77,13 +155,7 @@ impl Remote {
             inbox,
             queued: queued.clone(),
             status: status.clone(),
-            agent: ureq::Agent::config_builder()
-                .timeout_global(Some(ANSWER))
-                .http_status_as_error(false)
-                .proxy(None)
-                .build()
-                .into(),
-            pairing: None,
+            api: None,
             pushed: String::new(),
         };
         Remote {
@@ -120,6 +192,10 @@ impl Remote {
         self.order(Order::Identify(name.into()));
     }
 
+    pub fn enable(&self, name: &str, on: bool) {
+        self.order(Order::Enable(name.into(), on));
+    }
+
     /// Ausstehendes noch abschicken, dann enden.
     pub fn stop(&mut self) {
         self.order(Order::Stop);
@@ -134,8 +210,7 @@ struct Worker {
     inbox: Receiver<Order>,
     queued: Arc<AtomicUsize>,
     status: Arc<Mutex<Status>>,
-    agent: ureq::Agent,
-    pairing: Option<Pairing>,
+    api: Option<Api>,
     /// Zuletzt übertragener Raum.
     pushed: String,
 }
@@ -152,16 +227,17 @@ impl Worker {
             let taken = orders.len();
             let mut commands: Vec<Command> = Vec::new();
             let mut names = Vec::new();
+            let mut switched = Vec::new();
             let mut stop = false;
             for order in orders {
                 match order {
                     Order::Pair(pairing) => {
-                        self.pairing = Some(pairing);
+                        self.api = Some(Api::new(pairing));
                         self.pushed.clear();
                         self.publish(State::Connecting, None);
                     }
                     Order::Unpair => {
-                        self.pairing = None;
+                        self.api = None;
                         commands.clear();
                         self.publish(State::Off, Some(Report::default()));
                     }
@@ -172,10 +248,11 @@ impl Worker {
                         commands.push(command);
                     }
                     Order::Identify(name) => names.push(name),
+                    Order::Enable(name, on) => switched.push((name, on)),
                     Order::Stop => stop = true,
                 }
             }
-            let result = self.sync(&commands, &names);
+            let result = self.sync(&commands, &names, &switched);
             self.queued.fetch_sub(taken, Ordering::SeqCst);
             match result {
                 Ok(Some(report)) => self.apply(report),
@@ -207,62 +284,30 @@ impl Worker {
         self.publish(State::Connected, Some(report));
     }
 
-    fn request(&self, method: &str, path: &str, body: Option<String>) -> Result<String, String> {
-        let Some(pairing) = &self.pairing else {
-            return Err("Nicht gekoppelt.".into());
-        };
-        let url = format!("{}{path}", base_url(&pairing.url));
-        let key = format!("Bearer {}", pairing.key.trim());
-        let sent = match body {
-            None => self.agent.get(&url).header("Authorization", &key).call(),
-            Some(body) => if method == "PUT" {
-                self.agent.put(&url)
-            } else {
-                self.agent.post(&url)
-            }
-            .header("Authorization", &key)
-            .header("Content-Type", "application/json")
-            .send(body),
-        };
-        let mut response = sent.map_err(|e| format!("Der Dienst ist nicht erreichbar. ({e})"))?;
-        match response.status().as_u16() {
-            200 => response
-                .body_mut()
-                .read_to_string()
-                .map_err(|e| format!("Antwort unlesbar. ({e})")),
-            401 => Err("Der Kopplungsschlüssel stimmt nicht.".into()),
-            // Ein Gerät, das der Dienst noch nicht kennt, ist kein Fehler.
-            404 if path == "/api/identify" => Ok(String::new()),
-            code => Err(format!("Der Dienst antwortet mit Fehler {code}.")),
-        }
-    }
-
-    fn sync(&mut self, commands: &[Command], names: &[String]) -> Result<Option<Report>, String> {
-        if self.pairing.is_none() {
-            return Ok(None);
-        }
-        let Some(scene) = self.scene.upgrade() else {
+    fn sync(
+        &mut self,
+        commands: &[Command],
+        names: &[String],
+        switched: &[(String, bool)],
+    ) -> Result<Option<Report>, String> {
+        let (Some(api), Some(scene)) = (&self.api, self.scene.upgrade()) else {
             return Ok(None);
         };
         let current = room(&scene.lock().expect("Scene-Lock"));
         if current != self.pushed {
-            self.request("PUT", "/api/room", Some(current.clone()))?;
+            api.put_room(&current)?;
             self.pushed = current;
         }
+        for (name, on) in switched {
+            api.set_enabled(name, *on)?;
+        }
         for command in commands {
-            self.request("POST", "/api/command", Some(json!(command).to_string()))?;
+            api.send(*command)?;
         }
         for name in names {
-            self.request(
-                "POST",
-                "/api/identify",
-                Some(json!({ "name": name }).to_string()),
-            )?;
+            api.blink(name)?;
         }
-        let text = self.request("GET", "/api/state", None)?;
-        serde_json::from_str(&text)
-            .map(Some)
-            .map_err(|_| "Unter dieser Adresse läuft nicht der rgb-canvas-Dienst.".into())
+        api.report().map(Some)
     }
 }
 

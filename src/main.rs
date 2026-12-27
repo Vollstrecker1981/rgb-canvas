@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use editor::{Editor, PlanView, Selection};
 use rgb_canvas::backend::FakeBackend;
+use rgb_canvas::claude_setup;
 use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb, PALETTE};
@@ -406,6 +407,13 @@ impl Ui {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Von Claude gestartet: ohne Fenster, nur Ein- und Ausgabe.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        let Some(path) = config::default_path().map(|p| config::pairing_path(&p)) else {
+            return Err(slint::PlatformError::Other("HOME fehlt.".into()));
+        };
+        return rgb_canvas::mcp::run(&path).map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
     slint::BackendSelector::new()
         .require_wgpu_30(WGPUConfiguration::default())
         .select()
@@ -744,6 +752,22 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = std::fs::remove_file(path);
         }
     });
+    let weak = app.as_weak();
+    app.on_setup_claude(move || {
+        let Some(app) = weak.upgrade() else { return };
+        app.set_claude_message("Trägt ein …".into());
+        let weak = weak.clone();
+        // `claude` braucht ein paar Sekunden; das Fenster soll weiterlaufen.
+        std::thread::spawn(move || {
+            let folder =
+                config::default_path().and_then(|p| Some(p.parent()?.parent()?.to_path_buf()));
+            let message = match folder {
+                Some(folder) => claude_setup::setup(&folder),
+                None => "HOME fehlt.".into(),
+            };
+            let _ = weak.upgrade_in_event_loop(move |app| app.set_claude_message(message.into()));
+        });
+    });
     let file = access_path.clone();
     on!(on_ha_disconnect, |ui, app, scene| {
         scene.apply(Command::SetLampControl(false));
@@ -758,6 +782,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_enable_device, |ui, app, scene, i, on| {
         scene.apply(Command::EnableDevice(i as usize, on));
+        if let Some(device) = scene.devices.get(i as usize).filter(|_| scene.remote) {
+            ui.remote.borrow().enable(&device.info.name, on);
+        }
     });
     on!(on_identify_device, |ui, app, scene, i| {
         scene.apply(Command::Identify(i as usize));

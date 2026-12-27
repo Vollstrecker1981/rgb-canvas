@@ -29,6 +29,8 @@ export component DevicesPage inherits VerticalLayout {
     in property <string> service-url;
     callback pair(string, string);
     callback unpair();
+    in property <string> claude-message;
+    callback setup-claude();
 
     if !root.about: HorizontalLayout {
         vertical-stretch: 1;
@@ -107,6 +109,8 @@ export component DevicesPage inherits VerticalLayout {
                 saved-url: root.service-url;
                 pair(u, k) => { root.pair(u, k); }
                 unpair => { root.unpair(); }
+                claude-message: root.claude-message;
+                setup-claude => { root.setup-claude(); }
             }
         }
     }

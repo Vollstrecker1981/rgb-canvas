@@ -10,6 +10,8 @@ export component ServicePanel inherits VerticalLayout {
     in property <string> saved-url;
     callback pair(string, string);
     callback unpair();
+    in property <string> claude-message;
+    callback setup-claude();
     property <bool> open;
     spacing: 8px;
 
@@ -26,6 +28,16 @@ export component ServicePanel inherits VerticalLayout {
     if root.state != 0: Label {
         text: root.message;
         color: root.state == 3 ? Theme.text : Theme.muted;
+        wrap: word-wrap;
+    }
+    if root.state == 2: HorizontalLayout {
+        alignment: start;
+        Button { text: "Claude einrichten"; clicked => { root.setup-claude(); } }
+    }
+    if root.state == 2 && root.claude-message != "": Label {
+        text: root.claude-message;
+        color: Theme.muted;
+        font-size: 13px;
         wrap: word-wrap;
     }
     if root.state == 0 && root.open: VerticalLayout {

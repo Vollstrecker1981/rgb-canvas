@@ -50,6 +50,8 @@ pub struct Scene {
     pub power: bool,
     /// Ob verbundene echte Lampen dem Effekt folgen. Nie gespeichert.
     pub lamps_on: bool,
+    /// Nur im Dienst: ob schon ein Raum von der App kam.
+    pub has_room: bool,
     /// Ein Dienst steuert die Lampen; dann fasst diese App sie nicht an.
     pub remote: bool,
     /// Effektzeit; läuft mit dem Tempo, damit Tempowechsel nicht springen.
@@ -75,6 +77,7 @@ impl Scene {
             brightness: 1.0,
             power: true,
             lamps_on: false,
+            has_room: false,
             remote: false,
             phase: 0.0,
             clock: 0.0,

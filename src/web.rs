@@ -126,6 +126,20 @@ pub fn respond(
                 None => refuse(404, "Gerät nicht gefunden."),
             }
         }
+        (Method::Post, "/api/enable") => {
+            let body = serde_json::from_str::<Value>(body).unwrap_or_default();
+            match (body["name"].as_str(), body["on"].as_bool()) {
+                (Some(name), Some(on)) => {
+                    let mut scene = shared.scene.lock().expect("Scene-Lock");
+                    if service::enable(&mut scene, name, on) {
+                        data(json!({}))
+                    } else {
+                        refuse(404, "Gerät nicht gefunden.")
+                    }
+                }
+                _ => refuse(400, "Erwartet name und on."),
+            }
+        }
         (Method::Put, "/api/room") => match serde_json::from_str::<Settings>(body) {
             Ok(settings) => {
                 service::take_room(&mut shared.scene.lock().expect("Scene-Lock"), settings);

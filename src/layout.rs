@@ -1,97 +1,147 @@
-//! Anordnung der Geräte auf der Fläche. Alle Maße sind Anteile der Fläche (0..1).
+//! Raum und Geräte in 3D. Maße in Metern: x nach rechts, y nach oben,
+//! z zum Betrachter; der Ursprung liegt in der Mitte des Fußbodens.
 
-/// Seitenverhältnis der Fläche (Breite / Höhe).
-pub const ASPECT: f32 = 2.0;
+pub type Vec3 = [f32; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Shape {
-    Strip { leds: usize },
-    Matrix { columns: usize, rows: usize },
-    Ring { leds: usize },
+pub struct Room {
+    pub width: f32,
+    pub height: f32,
+    pub depth: f32,
 }
 
-impl Shape {
-    /// LED-Positionen innerhalb des Geräterechtecks, jeweils 0..1.
-    pub fn local_positions(self) -> Vec<(f32, f32)> {
-        let step = |i: usize, n: usize| (i as f32 + 0.5) / n as f32;
+impl Default for Room {
+    fn default() -> Self {
+        Room {
+            width: 5.0,
+            height: 2.5,
+            depth: 4.0,
+        }
+    }
+}
+
+impl Room {
+    /// Punkt als Anteile des Raums (0..1): links→rechts, unten→oben, hinten→vorne.
+    pub fn normalize(&self, [x, y, z]: Vec3) -> Vec3 {
+        [x / self.width + 0.5, y / self.height, z / self.depth + 0.5]
+    }
+}
+
+/// Art des Geräts; bestimmt Größe, LED-Anordnung und Darstellung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Keyboard,
+    Mouse,
+    Fan,
+    Ram,
+    Strip,
+    Bulb,
+    MoodLamp,
+    Ceiling,
+}
+
+impl Kind {
+    /// Abmessungen (Breite, Höhe, Tiefe) bei Größenfaktor 1.
+    pub fn size(self) -> Vec3 {
         match self {
-            Shape::Strip { leds } => (0..leds).map(|i| (step(i, leds), 0.5)).collect(),
-            Shape::Matrix { columns, rows } => (0..rows)
-                .flat_map(|r| (0..columns).map(move |c| (step(c, columns), step(r, rows))))
-                .collect(),
-            Shape::Ring { leds } => (0..leds)
+            Kind::Keyboard => [0.44, 0.03, 0.15],
+            Kind::Mouse => [0.07, 0.04, 0.12],
+            Kind::Fan => [0.14, 0.14, 0.025],
+            Kind::Ram => [0.07, 0.13, 0.008],
+            Kind::Strip => [0.9, 0.02, 0.02],
+            Kind::Bulb => [0.11, 0.15, 0.11],
+            Kind::MoodLamp => [0.1, 0.24, 0.1],
+            Kind::Ceiling => [0.45, 0.07, 0.45],
+        }
+    }
+
+    /// LED-Positionen relativ zur Gerätemitte, bei Größenfaktor 1.
+    pub fn led_positions(self, leds: usize) -> Vec<Vec3> {
+        let [w, h, d] = self.size();
+        // Mitte des i-ten von n gleich großen Abschnitten, -0.5..0.5.
+        let step = |i: usize, n: usize| (i as f32 + 0.5) / n as f32 - 0.5;
+        let circle = |i: usize| {
+            let a = i as f32 / leds as f32 * std::f32::consts::TAU;
+            (a.cos(), a.sin())
+        };
+        match self {
+            Kind::Keyboard => {
+                let rows = 6.min(leds.max(1));
+                let columns = leds.div_ceil(rows);
+                (0..leds)
+                    .map(|i| {
+                        let x = step(i % columns, columns) * w * 0.94;
+                        [x, h / 2.0, step(i / columns, rows) * d * 0.88]
+                    })
+                    .collect()
+            }
+            Kind::Mouse | Kind::Ceiling => (0..leds)
                 .map(|i| {
-                    let a = i as f32 / leds as f32 * std::f32::consts::TAU;
-                    (0.5 + 0.42 * a.cos(), 0.5 + 0.42 * a.sin())
+                    let (c, s) = circle(i);
+                    let y = if self == Kind::Mouse {
+                        h / 2.0
+                    } else {
+                        -h / 2.0
+                    };
+                    [c * w * 0.38, y, s * d * 0.38]
                 })
+                .collect(),
+            Kind::Fan => (0..leds)
+                .map(|i| {
+                    let (c, s) = circle(i);
+                    [c * w * 0.42, s * h * 0.42, d / 2.0]
+                })
+                .collect(),
+            Kind::Ram => {
+                let per_stick = leds.div_ceil(2).max(1);
+                (0..leds)
+                    .map(|i| {
+                        let x = if i % 2 == 0 { -0.25 } else { 0.25 } * w;
+                        [x, step(i / 2, per_stick) * h, d / 2.0]
+                    })
+                    .collect()
+            }
+            Kind::Strip => (0..leds)
+                .map(|i| [step(i, leds) * w, h / 2.0, 0.0])
+                .collect(),
+            Kind::Bulb | Kind::MoodLamp => (0..leds)
+                .map(|i| [0.0, step(i, leds) * h * 0.6 + h * 0.1, 0.0])
                 .collect(),
         }
     }
 }
 
-/// Lage eines Geräts: Mittelpunkt, Größe und Drehung in Grad.
+/// Lage eines Geräts: Mittelpunkt, Drehung um die Hochachse in Grad und Größe.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub rotation: f32,
+    pub position: Vec3,
+    pub yaw: f32,
+    pub scale: f32,
 }
 
 impl Placement {
-    /// Punkt im Geräterechteck (0..1) auf die Fläche abbilden.
-    pub fn map(&self, (u, v): (f32, f32)) -> (f32, f32) {
-        // In Höheneinheiten drehen, damit die Drehung nicht verzerrt.
-        let dx = (u - 0.5) * self.width * ASPECT;
-        let dy = (v - 0.5) * self.height;
-        let (sin, cos) = self.rotation.to_radians().sin_cos();
-        (
-            self.x + (dx * cos - dy * sin) / ASPECT,
-            self.y + dx * sin + dy * cos,
-        )
+    pub fn new(position: Vec3, yaw: f32) -> Self {
+        Placement {
+            position,
+            yaw,
+            scale: 1.0,
+        }
     }
 
-    /// Umschließendes, nicht gedrehtes Rechteck: (links, oben, Breite, Höhe).
-    pub fn bounds(&self) -> (f32, f32, f32, f32) {
-        let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|c| self.map(c));
-        let min = |f: fn(&(f32, f32)) -> f32| corners.iter().map(f).fold(f32::MAX, f32::min);
-        let max = |f: fn(&(f32, f32)) -> f32| corners.iter().map(f).fold(f32::MIN, f32::max);
-        let (left, top) = (min(|p| p.0), min(|p| p.1));
-        (left, top, max(|p| p.0) - left, max(|p| p.1) - top)
+    /// Punkt im Gerät auf den Raum abbilden.
+    pub fn map(&self, local: Vec3) -> Vec3 {
+        let (sin, cos) = self.yaw.to_radians().sin_cos();
+        let [x, y, z] = local.map(|v| v * self.scale);
+        let [px, py, pz] = self.position;
+        [px + x * cos + z * sin, py + y, pz - x * sin + z * cos]
     }
 
-    /// Verschieben, der Mittelpunkt bleibt auf der Fläche.
-    pub fn move_by(&mut self, dx: f32, dy: f32) {
-        self.x = (self.x + dx).clamp(0.0, 1.0);
-        self.y = (self.y + dy).clamp(0.0, 1.0);
-    }
-}
-
-/// Sinnvolle Startanordnung für die simulierten Geräte, sonst ein Raster.
-pub fn default_placement(index: usize) -> Placement {
-    const PRESET: [(f32, f32, f32, f32); 5] = [
-        (0.40, 0.70, 0.46, 0.32),
-        (0.75, 0.70, 0.07, 0.26),
-        (0.14, 0.28, 0.14, 0.28),
-        (0.34, 0.28, 0.07, 0.38),
-        (0.67, 0.22, 0.40, 0.07),
-    ];
-    let (x, y, width, height) = PRESET.get(index).copied().unwrap_or_else(|| {
-        let i = index - PRESET.len();
-        (
-            0.12 + (i % 4) as f32 * 0.25,
-            0.2 + ((i / 4) % 3) as f32 * 0.3,
-            0.2,
-            0.2,
-        )
-    });
-    Placement {
-        x,
-        y,
-        width,
-        height,
-        rotation: 0.0,
+    /// Verschieben; der Mittelpunkt bleibt im Raum.
+    pub fn move_by(&mut self, delta: Vec3, room: &Room) {
+        let [x, y, z] = &mut self.position;
+        *x = (*x + delta[0]).clamp(-room.width / 2.0, room.width / 2.0);
+        *y = (*y + delta[1]).clamp(0.0, room.height);
+        *z = (*z + delta[2]).clamp(-room.depth / 2.0, room.depth / 2.0);
     }
 }
 
@@ -99,38 +149,30 @@ pub fn default_placement(index: usize) -> Placement {
 mod tests {
     use super::*;
 
-    fn close(a: (f32, f32), b: (f32, f32)) -> bool {
-        (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5
+    fn close(a: Vec3, b: Vec3) -> bool {
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5)
     }
 
     #[test]
-    fn matrix_is_row_major() {
-        let p = Shape::Matrix {
-            columns: 2,
-            rows: 2,
+    fn every_kind_has_the_requested_leds() {
+        for kind in [Kind::Keyboard, Kind::Ram, Kind::Bulb, Kind::Ceiling] {
+            for leds in [1, 7, 16, 108] {
+                assert_eq!(kind.led_positions(leds).len(), leds);
+            }
         }
-        .local_positions();
-        assert_eq!(p, [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]);
     }
 
     #[test]
-    fn map_centers_and_rotates() {
-        let mut p = Placement {
-            x: 0.5,
-            y: 0.5,
-            width: 0.25,
-            height: 0.1,
-            rotation: 0.0,
-        };
-        assert!(close(p.map((1.0, 0.5)), (0.625, 0.5)));
-        p.rotation = 90.0;
-        assert!(close(p.map((1.0, 0.5)), (0.5, 0.5 + 0.25 * ASPECT / 2.0)));
+    fn map_scales_and_turns_around_the_vertical_axis() {
+        let mut p = Placement::new([1.0, 1.0, 0.0], 90.0);
+        p.scale = 2.0;
+        assert!(close(p.map([0.5, 0.1, 0.0]), [1.0, 1.2, -1.0]));
     }
 
     #[test]
-    fn moving_stays_on_canvas() {
-        let mut p = default_placement(0);
-        p.move_by(5.0, -5.0);
-        assert_eq!((p.x, p.y), (1.0, 0.0));
+    fn moving_stays_in_the_room() {
+        let mut p = Placement::new([0.0, 1.0, 0.0], 0.0);
+        p.move_by([99.0, -99.0, -99.0], &Room::default());
+        assert_eq!(p.position, [2.5, 0.0, -2.0]);
     }
 }

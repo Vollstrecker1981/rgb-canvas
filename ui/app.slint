@@ -2,7 +2,7 @@ import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Toggle, Slider, Button } from "widgets.slint";
 import { EffectCard, DeviceView } from "types.slint";
-import { DeskPage } from "desk-page.slint";
+import { RoomPage } from "room-page.slint";
 import { DevicesPage } from "devices-page.slint";
 import "fonts/Barlow-Regular.ttf";
 import "fonts/Barlow-Medium.ttf";
@@ -29,19 +29,27 @@ export component AppWindow inherits Window {
     in property <[color]> palette;
     in property <int> color-index;
     in property <[DeviceView]> devices;
-    in property <image> desk;
+    in property <image> room;
     in property <bool> simulated;
-    out property <length> desk-width;
-    in-out property <int> selected-device: -1;
+    out property <length> view-width;
+    out property <length> view-height;
+    in property <int> selected-device: -1;
 
     callback select-effect(int);
     callback set-speed(float);
     callback set-brightness(float);
     callback set-power(bool);
     callback pick-color(int);
-    callback move-device(int, float, float);
-    callback resize-device(int, float);
-    callback rotate-device(int, float);
+    callback press(float, float);
+    callback drag(float, float);
+    callback zoom(float);
+    callback camera(int);
+    callback cycle-device(int);
+    callback nudge-device(float, float, float);
+    callback set-device-height(float);
+    callback resize-device(float);
+    callback rotate-device(float);
+    callback deselect();
     callback reset-layout();
     callback enable-device(int, bool);
     callback identify-device(int);
@@ -58,7 +66,7 @@ export component AppWindow inherits Window {
                 Label { text: "rgb-canvas"; font-size: 21px; font-weight: 700; width: 132px; }
                 VerticalLayout {
                     alignment: center;
-                    Button { text: "Schreibtisch"; current: root.page == 0; clicked => { root.page = 0; } }
+                    Button { text: "Raum"; current: root.page == 0; clicked => { root.page = 0; } }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -95,23 +103,34 @@ export component AppWindow inherits Window {
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
         }
 
-        if root.page == 0: DeskPage {
+        if root.page == 0: RoomPage {
             effects: root.effects;
             selected-effect: root.selected-effect;
             speed: root.speed;
             palette: root.palette;
             color-index: root.color-index;
             devices: root.devices;
-            desk: root.desk;
-            selected-device <=> root.selected-device;
-            changed desk-width => { root.desk-width = self.desk-width; }
-            init => { root.desk-width = self.desk-width; }
+            room: root.room;
+            selected-device: root.selected-device;
+            changed view-width => { root.view-width = self.view-width; }
+            changed view-height => { root.view-height = self.view-height; }
+            init => {
+                root.view-width = self.view-width;
+                root.view-height = self.view-height;
+            }
             select-effect(i) => { root.select-effect(i); }
             speed-changed(v) => { root.set-speed(v); }
             color-picked(i) => { root.pick-color(i); }
-            move(i, x, y) => { root.move-device(i, x, y); }
-            resize(i, s) => { root.resize-device(i, s); }
-            rotate(i, r) => { root.rotate-device(i, r); }
+            press(x, y) => { root.press(x, y); }
+            drag(x, y) => { root.drag(x, y); }
+            zoom(f) => { root.zoom(f); }
+            camera(i) => { root.camera(i); }
+            cycle(i) => { root.cycle-device(i); }
+            nudge(x, y, z) => { root.nudge-device(x, y, z); }
+            set-height(v) => { root.set-device-height(v); }
+            resize(v) => { root.resize-device(v); }
+            rotate(v) => { root.rotate-device(v); }
+            deselect => { root.deselect(); }
             reset => { root.reset-layout(); }
         }
         if root.page == 1: DevicesPage {

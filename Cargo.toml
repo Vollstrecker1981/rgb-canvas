@@ -6,7 +6,7 @@ edition = "2021"
 [features]
 default = ["gui"]
 # Ohne diese Funktion baut nur der Kern, z. B. für einen Dienst auf einem Server.
-gui = ["dep:slint", "dep:slint-build", "dep:tiny-skia"]
+gui = ["dep:slint", "dep:slint-build", "dep:glam", "dep:bytemuck"]
 
 [[bin]]
 name = "rgb-canvas"
@@ -14,8 +14,12 @@ path = "src/main.rs"
 required-features = ["gui"]
 
 [dependencies]
-slint = { version = "1.19", optional = true }
-tiny-skia = { version = "0.12", optional = true }
+slint = { version = "1.19", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"], optional = true }
+bytemuck = { version = "1", features = ["derive"], optional = true }
+glam = { version = "0.30", optional = true }
+
+[dev-dependencies]
+pollster = "0.4"
 
 [build-dependencies]
 slint-build = { version = "1.19", optional = true }
@@ -25,13 +29,11 @@ lto = "thin"
 strip = true
 
 # Die Zeichenbibliotheken auch im Entwicklungsbau optimieren, sonst ruckelt es.
-[profile.dev.package.tiny-skia]
-opt-level = 3
-[profile.dev.package.tiny-skia-path]
+[profile.dev.package.glam]
 opt-level = 3
 [profile.dev.package.i-slint-core]
 opt-level = 3
-[profile.dev.package.i-slint-renderer-software]
-opt-level = 3
 [profile.dev.package.i-slint-renderer-femtovg]
+opt-level = 3
+[profile.dev.package.femtovg]
 opt-level = 3

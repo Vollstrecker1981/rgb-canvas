@@ -14,6 +14,7 @@ pub enum Command {
     EnableDevice(usize, bool),
     Identify(usize),
 }
+// Standorte ändert vorerst nur die Oberfläche direkt an der Szene.
 
 impl Scene {
     /// Befehl ausführen. Werte außerhalb des Bereichs werden begrenzt,

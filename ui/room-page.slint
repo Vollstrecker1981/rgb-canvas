@@ -51,106 +51,122 @@ component EffectTile inherits Rectangle {
     }
 }
 
-export component DeskPage inherits VerticalLayout {
+export component RoomPage inherits VerticalLayout {
     in property <[EffectCard]> effects;
     in property <int> selected-effect;
     in property <float> speed;
     in property <[color]> palette;
     in property <int> color-index;
     in property <[DeviceView]> devices;
-    in property <image> desk;
-    in-out property <int> selected-device: -1;
-    // Gewünschte Bildbreite für das Zeichnen des Tischs.
-    out property <length> desk-width;
+    in property <image> room;
+    in property <float> room-height: 2.5;
+    in property <int> selected-device: -1;
+    // Größe der Ansicht, damit Bild und Fläche zusammenpassen.
+    out property <length> view-width;
+    out property <length> view-height;
     callback select-effect(int);
     callback speed-changed(float);
     callback color-picked(int);
-    callback move(int, float, float);
-    callback resize(int, float);
-    callback rotate(int, float);
+    // Maus in der Ansicht, Orte als Anteile (0..1).
+    callback press(float, float);
+    callback drag(float, float);
+    callback zoom(float);
+    callback camera(int);
+    callback cycle(int);
+    callback nudge(float, float, float);
+    callback set-height(float);
+    callback resize(float);
+    callback rotate(float);
+    callback deselect();
     callback reset();
 
     padding: 20px;
     padding-top: 14px;
     spacing: 14px;
 
-    area := Rectangle {
+    view := Rectangle {
         vertical-stretch: 1;
-        canvas := Rectangle {
-            width: min(area.width, area.height * 2);
-            height: self.width / 2;
-            x: (area.width - self.width) / 2;
-            y: (area.height - self.height) / 2;
-            border-radius: 6px;
-            clip: true;
-            init => { root.desk-width = self.width; }
-            changed width => { root.desk-width = self.width; }
+        border-radius: 6px;
+        clip: true;
+        background: #101010;
+        forward-focus: keys;
+        accessible-role: button;
+        accessible-label: "Raumansicht";
+        accessible-description: "Eingabetaste wählt das nächste Gerät, Pfeiltasten verschieben, Bild auf und ab ändern die Höhe";
+        init => {
+            root.view-width = self.width;
+            root.view-height = self.height;
+        }
+        changed width => { root.view-width = self.width; }
+        changed height => { root.view-height = self.height; }
 
-            Image {
-                width: 100%;
-                height: 100%;
-                source: root.desk;
-                image-fit: fill;
-            }
-            TouchArea {
-                clicked => { root.selected-device = -1; }
-            }
-
-            for device[i] in root.devices: Rectangle {
-                x: device.left * canvas.width;
-                y: device.top * canvas.height;
-                width: device.width * canvas.width;
-                height: device.height * canvas.height;
-                forward-focus: device-focus;
-                accessible-role: button;
-                accessible-label: device.name;
-                accessible-action-default => { root.selected-device = i; }
-
-                TouchArea {
-                    mouse-cursor: self.pressed ? grabbing : grab;
-                    pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down) {
-                            root.selected-device = i;
-                            device-focus.focus();
-                        }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            root.move(i,
-                                (self.mouse-x - self.pressed-x) / canvas.width,
-                                (self.mouse-y - self.pressed-y) / canvas.height);
-                        }
-                    }
-                }
-                device-focus := FocusScope {
-                    width: 0;
-                    focus-changed-event => {
-                        if (self.has-focus) { root.selected-device = i; }
-                    }
-                    key-pressed(e) => {
-                        if (e.text == Key.LeftArrow) { root.move(i, -0.01, 0); return accept; }
-                        if (e.text == Key.RightArrow) { root.move(i, 0.01, 0); return accept; }
-                        if (e.text == Key.UpArrow) { root.move(i, 0, -0.01); return accept; }
-                        if (e.text == Key.DownArrow) { root.move(i, 0, 0.01); return accept; }
-                        reject
-                    }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.room;
+            image-fit: fill;
+        }
+        TouchArea {
+            mouse-cursor: self.pressed ? grabbing : grab;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    keys.focus();
+                    root.press(self.mouse-x / self.width, self.mouse-y / self.height);
                 }
             }
-
-            for device in root.devices: Label {
-                x: (device.left + device.width / 2) * canvas.width - self.width / 2;
-                y: (device.top + device.height) * canvas.height + 12px;
+            moved => {
+                if (self.pressed) { root.drag(self.mouse-x / self.width, self.mouse-y / self.height); }
+            }
+            scroll-event(e) => {
+                root.zoom(e.delta-y > 0 ? 0.9 : 1.1);
+                accept
+            }
+        }
+        for device[i] in root.devices: Rectangle {
+            visible: device.visible;
+            x: device.label-x * view.width - self.width / 2;
+            y: device.label-y * view.height;
+            width: name.preferred-width + 10px;
+            height: 18px;
+            border-radius: 4px;
+            background: i == root.selected-device ? Theme.text : #101010a0;
+            name := Label {
                 text: device.name;
-                font-size: 13px;
-                color: Theme.muted;
+                font-size: 12px;
+                color: i == root.selected-device ? Theme.bg : device.enabled ? Theme.text : Theme.muted;
+                horizontal-alignment: center;
             }
-
-            if root.selected-device < 0: Label {
-                x: 14px;
-                y: parent.height - self.height - 10px;
-                text: "Ziehe die Geräte dorthin, wo sie bei dir stehen.";
-                font-size: 13px;
-                color: Theme.muted;
+        }
+        Label {
+            x: 14px;
+            y: parent.height - self.height - 10px;
+            text: "Geräte ziehen zum Verschieben, Hintergrund ziehen zum Drehen, Mausrad zum Zoomen";
+            font-size: 13px;
+            color: Theme.muted;
+        }
+        HorizontalLayout {
+            x: parent.width - self.preferred-width - 10px;
+            y: 10px;
+            width: self.preferred-width;
+            height: 30px;
+            spacing: 6px;
+            Button { text: "Schräg"; clicked => { root.camera(0); } }
+            Button { text: "Von vorne"; clicked => { root.camera(1); } }
+            Button { text: "Von oben"; clicked => { root.camera(2); } }
+        }
+        FocusRing { shown: keys.has-focus && root.selected-device < 0; }
+        keys := FocusScope {
+            width: 0;
+            key-pressed(e) => {
+                if (e.text == Key.Return || e.text == " ") { root.cycle(1); return accept; }
+                if (e.text == Key.Escape) { root.deselect(); return accept; }
+                if (e.text == Key.LeftArrow) { root.nudge(-0.05, 0, 0); return accept; }
+                if (e.text == Key.RightArrow) { root.nudge(0.05, 0, 0); return accept; }
+                if (e.text == Key.UpArrow) { root.nudge(0, 0, -0.05); return accept; }
+                if (e.text == Key.DownArrow) { root.nudge(0, 0, 0.05); return accept; }
+                if (e.text == Key.PageUp) { root.nudge(0, 0.05, 0); return accept; }
+                if (e.text == Key.PageDown) { root.nudge(0, -0.05, 0); return accept; }
+                reject
             }
         }
     }
@@ -159,36 +175,45 @@ export component DeskPage inherits VerticalLayout {
     Rectangle {
         height: 34px;
         if root.selected-device >= 0: HorizontalLayout {
-            spacing: 14px;
+            spacing: 12px;
             Label { text: root.devices[root.selected-device].name; font-weight: 600; }
-            Label { text: "Größe"; color: Theme.muted; }
+            Label { text: "Höhe"; color: Theme.muted; }
             VerticalLayout {
                 alignment: center;
                 Slider {
-                    label: "Größe";
-                    minimum: 0.4;
-                    maximum: 2;
-                    value: root.devices[root.selected-device].size;
-                    changed(v) => { root.resize(root.selected-device, v); }
+                    label: "Höhe";
+                    maximum: root.room-height;
+                    value: root.devices[root.selected-device].height;
+                    changed(v) => { root.set-height(v); }
                 }
+            }
+            Label {
+                text: round(root.devices[root.selected-device].height * 100) + " cm";
+                width: 52px;
             }
             Label { text: "Drehung"; color: Theme.muted; }
             VerticalLayout {
                 alignment: center;
                 Slider {
                     label: "Drehung";
-                    minimum: 0;
                     maximum: 360;
                     value: root.devices[root.selected-device].rotation;
-                    changed(v) => { root.rotate(root.selected-device, v); }
+                    changed(v) => { root.rotate(v); }
                 }
             }
-            Label {
-                text: round(root.devices[root.selected-device].rotation) + "°";
-                width: 38px;
+            Label { text: "Größe"; color: Theme.muted; }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    label: "Größe";
+                    minimum: 0.4;
+                    maximum: 2.5;
+                    value: root.devices[root.selected-device].size;
+                    changed(v) => { root.resize(v); }
+                }
             }
             Button { text: "Alle zurücksetzen"; clicked => { root.reset(); } }
-            Button { text: "Fertig"; clicked => { root.selected-device = -1; } }
+            Button { text: "Fertig"; clicked => { root.deselect(); } }
         }
         if root.selected-device < 0: HorizontalLayout {
             spacing: 14px;
@@ -255,7 +280,7 @@ export component DeskPage inherits VerticalLayout {
             effect: effect;
             selected: i == root.selected-effect;
             clicked => {
-                root.selected-device = -1;
+                root.deselect();
                 root.select-effect(i);
             }
         }

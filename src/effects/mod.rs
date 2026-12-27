@@ -1,4 +1,4 @@
-//! Ein Effekt ist eine Funktion: Ort auf der Fläche und Zeit ergeben eine Farbe.
+//! Ein Effekt ist eine Funktion: Ort im Raum und Zeit ergeben eine Farbe.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -69,11 +69,11 @@ impl Effect {
 
     pub fn description(self) -> &'static str {
         match self {
-            Effect::Rainbow => "Alle Farben ziehen vorbei",
+            Effect::Rainbow => "Alle Farben ziehen durch den Raum",
             Effect::Aurora => "Grün und Violett wabern langsam",
             Effect::Ocean => "Ruhige Blautöne in Bewegung",
             Effect::Lava => "Warmes Glühen in Rot und Orange",
-            Effect::Rings => "Kreise aus der Mitte",
+            Effect::Rings => "Wellen aus der Raummitte",
             Effect::Breathing => "Sanft heller und dunkler",
             Effect::Solid => "Eine Farbe auf allen Geräten",
         }
@@ -84,10 +84,13 @@ impl Effect {
         matches!(self, Effect::Rings | Effect::Breathing | Effect::Solid)
     }
 
-    /// Farbe am Ort (x, y) in 0..1 zum Zeitpunkt t (Sekunden mal Tempo).
-    pub fn color(self, x: f32, y: f32, t: f32, color: Rgb) -> Rgb {
+    /// Farbe am Ort im Raum zum Zeitpunkt t (Sekunden mal Tempo). Der Ort sind
+    /// Anteile des Raums (0..1): links→rechts, unten→oben, hinten→vorne.
+    pub fn color(self, [u, h, d]: [f32; 3], t: f32, color: Rgb) -> Rgb {
         use std::f32::consts::TAU;
         let wave = |v: f32| 0.5 + 0.5 * (v * TAU).sin();
+        // Waagerecht läuft durch die Breite, senkrecht mischt Höhe und Tiefe.
+        let (x, y) = (u + 0.25 * d, 1.0 - h + 0.5 * d);
         match self {
             Effect::Rainbow => Rgb::hue(x * 0.8 + y * 0.2 - t * 0.15),
             Effect::Aurora => {
@@ -113,8 +116,10 @@ impl Effect {
                 }
             }
             Effect::Rings => {
-                let d = ((x - 0.5) * crate::layout::ASPECT).hypot(y - 0.5);
-                color.scale(0.08 + 0.92 * wave(d * 2.2 - t * 0.6).powi(3))
+                // Kugelwellen aus der Raummitte; Breite, Höhe, Tiefe in Metern.
+                let (dx, dy, dz) = ((u - 0.5) * 5.0, (h - 0.4) * 2.5, (d - 0.5) * 4.0);
+                let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+                color.scale(0.08 + 0.92 * wave(distance * 0.55 - t * 0.6).powi(3))
             }
             Effect::Breathing => color.scale(0.1 + 0.9 * wave(t * 0.25)),
             Effect::Solid => color,
@@ -136,7 +141,7 @@ mod tests {
     #[test]
     fn solid_returns_chosen_color() {
         assert_eq!(
-            Effect::Solid.color(0.3, 0.7, 9.0, Rgb(1, 2, 3)),
+            Effect::Solid.color([0.3, 0.7, 0.1], 9.0, Rgb(1, 2, 3)),
             Rgb(1, 2, 3)
         );
     }

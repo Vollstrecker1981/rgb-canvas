@@ -5,15 +5,15 @@ export struct EffectCard {
     uses-color: bool,
 }
 
-// Positionen und Maße sind Anteile der Fläche (0..1).
 export struct DeviceView {
     name: string,
     led-count: int,
     enabled: bool,
-    left: float,
-    top: float,
-    width: float,
+    // Ort der Beschriftung als Anteil der Ansicht (0..1).
+    label-x: float,
+    label-y: float,
+    visible: bool,
     height: float,
-    size: float,
     rotation: float,
+    size: float,
 }

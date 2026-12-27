@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::backend::{Backend, DeviceInfo};
 use crate::effects::{Effect, Rgb};
-use crate::layout::{default_placement, Placement};
+use crate::layout::{Placement, Room, Vec3};
 
 const FRAME: Duration = Duration::from_millis(33);
 const IDENTIFY_SECONDS: f32 = 2.0;
@@ -15,11 +15,12 @@ pub struct Device {
     pub info: DeviceInfo,
     pub placement: Placement,
     pub enabled: bool,
-    local: Vec<(f32, f32)>,
+    local: Vec<Vec3>,
     identify_until: f32,
 }
 
 pub struct Scene {
+    pub room: Room,
     pub devices: Vec<Device>,
     pub effect: Effect,
     pub color: Rgb,
@@ -38,16 +39,16 @@ impl Scene {
     pub fn new(infos: Vec<DeviceInfo>) -> Self {
         let devices: Vec<Device> = infos
             .into_iter()
-            .enumerate()
-            .map(|(i, info)| Device {
-                local: info.shape.local_positions(),
-                placement: default_placement(i),
+            .map(|info| Device {
+                local: info.kind.led_positions(info.leds),
+                placement: info.placement,
                 info,
                 enabled: true,
                 identify_until: 0.0,
             })
             .collect();
         let mut scene = Scene {
+            room: Room::default(),
             frame: Vec::new(),
             devices,
             effect: Effect::Rainbow,
@@ -62,8 +63,8 @@ impl Scene {
         scene
     }
 
-    /// LED-Positionen eines Geräts auf der Fläche.
-    pub fn led_positions(&self, device: usize) -> impl Iterator<Item = (f32, f32)> + '_ {
+    /// LED-Positionen eines Geräts im Raum, in Metern.
+    pub fn led_positions(&self, device: usize) -> impl Iterator<Item = Vec3> + '_ {
         let d = &self.devices[device];
         d.local.iter().map(|&p| d.placement.map(p))
     }
@@ -101,9 +102,9 @@ impl Scene {
             return vec![Rgb::default(); d.local.len()];
         }
         self.led_positions(device)
-            .map(|(x, y)| {
+            .map(|p| {
                 self.effect
-                    .color(x, y, self.phase, self.color)
+                    .color(self.room.normalize(p), self.phase, self.color)
                     .scale(self.brightness)
             })
             .collect()
@@ -146,8 +147,8 @@ mod tests {
     #[test]
     fn frame_matches_led_counts() {
         let s = scene();
-        assert_eq!(s.frame.len(), 5);
-        assert_eq!(s.frame[0].len(), 18 * 6);
+        assert_eq!(s.frame.len(), 10);
+        assert_eq!(s.frame[0].len(), 108);
     }
 
     #[test]

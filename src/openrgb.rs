@@ -341,6 +341,8 @@ impl Client {
         self.send(device, UPDATE_MODE, &data)?;
         if !before.colors.is_empty() {
             self.send_colors(device, &before.colors)?;
+            std::thread::sleep(Duration::from_millis(150));
+            self.send_colors(device, &before.colors)?;
         }
         Ok(())
     }

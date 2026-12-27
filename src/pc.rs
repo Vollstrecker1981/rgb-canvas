@@ -23,6 +23,11 @@ use crate::service;
 const FRAME: Duration = Duration::from_millis(33);
 const LOOK: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(3);
+/// So bald wird eine neue Farbe noch einmal geschickt: manche Geräte (z. B.
+/// Logitech G203) übernehmen nur jeden zweiten Befehl.
+const REPEAT: Duration = Duration::from_millis(150);
+/// Auch Unverändertes ab und zu auffrischen, falls etwas verloren ging.
+const REFRESH: Duration = Duration::from_secs(2);
 
 /// Schalter und Wünsche der App an den Hintergrunddienst.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -75,6 +80,8 @@ struct Taken {
     before: Option<Before>,
     sent: Vec<Rgb>,
     at: Instant,
+    /// Die zuletzt geschickte Farbe wurde schon wiederholt.
+    repeated: bool,
 }
 
 /// Was ein Gerät zeigen soll und wie oft höchstens etwas Neues.
@@ -93,10 +100,18 @@ fn every(pace: Pace) -> Duration {
     })
 }
 
-/// Ob jetzt gesendet werden soll: nur Neues, und erst nach der Pause.
-/// Nach einem neuen Übernehmen (`sent` leer) sofort.
+/// Ob jetzt gesendet werden soll: Neues nach der Pause des Geräts, Gleiches
+/// einmal zur Bestätigung und dann nur noch selten. Nach einem neuen Übernehmen
+/// (`sent` leer) sofort.
 fn due(taken: &Taken, want: &Want, now: Instant) -> bool {
-    taken.sent != want.colors && (taken.sent.is_empty() || now - taken.at >= want.every)
+    let pause = if taken.sent != want.colors {
+        want.every
+    } else if taken.repeated {
+        REFRESH
+    } else {
+        want.every.max(REPEAT)
+    };
+    taken.sent.is_empty() || now - taken.at >= pause
 }
 
 /// Die eigene Effektzeit sanft an die des Dienstes angleichen. Kleine
@@ -182,6 +197,7 @@ impl Link {
                 before: controller.before.clone(),
                 sent: Vec::new(),
                 at: Instant::now(),
+                repeated: false,
             });
             let now = Instant::now();
             if !due(taken, want, now) {
@@ -191,6 +207,7 @@ impl Link {
                 client.take_over(index)?;
             }
             client.set_colors(index, &want.colors)?;
+            taken.repeated = taken.sent == want.colors;
             taken.sent = want.colors.clone();
             taken.at = now;
         }
@@ -355,8 +372,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slow_devices_wait_but_start_at_once() {
+    fn slow_devices_wait_and_every_colour_is_sent_twice() {
         let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
         let want = Want {
             colors: vec![Rgb(1, 2, 3)],
             every: every(Pace::Normal),
@@ -365,13 +383,18 @@ mod tests {
             before: None,
             sent: Vec::new(),
             at: start,
+            repeated: false,
         };
         assert!(due(&taken, &want, start));
         taken.sent = vec![Rgb(9, 9, 9)];
-        assert!(!due(&taken, &want, start + Duration::from_millis(60)));
-        assert!(due(&taken, &want, start + Duration::from_millis(100)));
+        assert!(!due(&taken, &want, after(60)));
+        assert!(due(&taken, &want, after(100)));
         taken.sent = want.colors.clone();
-        assert!(!due(&taken, &want, start + Duration::from_secs(1)));
+        assert!(!due(&taken, &want, after(100)));
+        assert!(due(&taken, &want, after(150)));
+        taken.repeated = true;
+        assert!(!due(&taken, &want, after(1000)));
+        assert!(due(&taken, &want, after(2000)));
     }
 
     #[test]

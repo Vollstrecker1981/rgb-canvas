@@ -1,5 +1,7 @@
 //! Verbindet die Slint-Oberfläche mit der Engine.
 
+mod desk;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -10,7 +12,10 @@ use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb};
 use rgb_canvas::engine::{self, Scene};
 use rgb_canvas::layout::default_placement;
-use slint::{Color, Image, Model, ModelRc, Rgb8Pixel, SharedPixelBuffer, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer,
+    VecModel,
+};
 
 slint::include_modules!();
 
@@ -29,7 +34,7 @@ fn color(c: Rgb) -> Color {
 }
 
 fn preview(effect: Effect, t: f32, tint: Rgb) -> Image {
-    let (w, h) = (128u32, 80u32);
+    let (w, h) = (160u32, 80u32);
     let mut buffer = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
     for (i, pixel) in buffer.make_mut_slice().iter_mut().enumerate() {
         let x = (i as u32 % w) as f32 / w as f32;
@@ -52,44 +57,21 @@ impl Ui {
     /// Aktuellen Zustand der Engine in die Modelle übertragen.
     fn refresh(&self, app: &AppWindow) {
         let scene = self.scene.lock().expect("Scene-Lock");
-        match app.get_page() {
-            0 => {
-                for (i, effect) in Effect::ALL.into_iter().enumerate() {
-                    if let Some(mut card) = self.effects.row_data(i) {
-                        card.preview = preview(effect, scene.phase, scene.color);
-                        self.effects.set_row_data(i, card);
-                    }
-                }
+        if app.get_page() == 0 {
+            // Nur die Vorschau des aktiven Effekts bewegt sich, der Rest steht still.
+            let active = app.get_selected_effect() as usize;
+            if let (Some(&effect), Some(mut card)) =
+                (Effect::ALL.get(active), self.effects.row_data(active))
+            {
+                card.preview = preview(effect, scene.phase, scene.color);
+                self.effects.set_row_data(active, card);
             }
-            1 => app.set_backdrop(preview(scene.effect, scene.phase, scene.color)),
-            _ => {}
+            self.draw_desk(app, &scene);
         }
         for (i, device) in scene.devices.iter().enumerate() {
             let (left, top, width, height) = device.placement.bounds();
-            let dots = scene
-                .led_positions(i)
-                .zip(&scene.frame[i])
-                .map(|((x, y), &c)| LedDot {
-                    x,
-                    y,
-                    color: color(c),
-                });
-            let old = self.devices.row_data(i);
-            // LED-Modell wiederverwenden, damit Slint die Elemente behält.
-            let leds = match &old {
-                Some(view) if view.leds.row_count() == scene.led_count(i) => {
-                    for (row, dot) in dots.enumerate() {
-                        if view.leds.row_data(row).as_ref() != Some(&dot) {
-                            view.leds.set_row_data(row, dot);
-                        }
-                    }
-                    view.leds.clone()
-                }
-                _ => ModelRc::new(VecModel::from(dots.collect::<Vec<_>>())),
-            };
             let view = DeviceView {
                 name: device.info.name.as_str().into(),
-                kind: device.info.kind.as_str().into(),
                 led_count: scene.led_count(i) as i32,
                 enabled: device.enabled,
                 left,
@@ -98,13 +80,27 @@ impl Ui {
                 height,
                 size: self.sizes.borrow()[i],
                 rotation: device.placement.rotation,
-                leds,
             };
-            match old {
+            match self.devices.row_data(i) {
                 Some(old) if old != view => self.devices.set_row_data(i, view),
                 Some(_) => {}
                 None => self.devices.push(view),
             }
+        }
+    }
+
+    fn draw_desk(&self, app: &AppWindow, scene: &Scene) {
+        let pixels = app.get_desk_width() * app.window().scale_factor();
+        // Begrenzt, damit das Zeichnen auch auf großen Bildschirmen flüssig bleibt.
+        let width = pixels.clamp(400.0, 1600.0) as u32;
+        let selected = usize::try_from(app.get_selected_device()).ok();
+        if let Some(map) = desk::render(scene, width, selected) {
+            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                map.data(),
+                map.width(),
+                map.height(),
+            );
+            app.set_desk(Image::from_rgba8_premultiplied(buffer));
         }
     }
 }

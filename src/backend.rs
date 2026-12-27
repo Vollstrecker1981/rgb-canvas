@@ -3,10 +3,21 @@
 use crate::effects::Rgb;
 use crate::layout::Shape;
 
+/// Art des Geräts; bestimmt, wie es auf der Fläche gezeichnet wird.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Keyboard,
+    Mouse,
+    Fan,
+    Ram,
+    Strip,
+    Other,
+}
+
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
     pub name: String,
-    pub kind: String,
+    pub kind: Kind,
     pub shape: Shape,
 }
 
@@ -21,31 +32,31 @@ pub struct FakeBackend;
 
 impl Backend for FakeBackend {
     fn devices(&self) -> Vec<DeviceInfo> {
-        let device = |name: &str, kind: &str, shape| DeviceInfo {
+        let device = |name: &str, kind, shape| DeviceInfo {
             name: name.into(),
-            kind: kind.into(),
+            kind,
             shape,
         };
         vec![
             device(
                 "Tastatur",
-                "Tastatur",
+                Kind::Keyboard,
                 Shape::Matrix {
                     columns: 18,
                     rows: 6,
                 },
             ),
-            device("Maus", "Maus", Shape::Ring { leds: 8 }),
-            device("Gehäuselüfter", "Lüfter", Shape::Ring { leds: 16 }),
+            device("Maus", Kind::Mouse, Shape::Ring { leds: 8 }),
+            device("Gehäuselüfter", Kind::Fan, Shape::Ring { leds: 16 }),
             device(
                 "Arbeitsspeicher",
-                "RAM",
+                Kind::Ram,
                 Shape::Matrix {
                     columns: 2,
                     rows: 8,
                 },
             ),
-            device("LED-Streifen", "Streifen", Shape::Strip { leds: 30 }),
+            device("LED-Streifen", Kind::Strip, Shape::Strip { leds: 30 }),
         ]
     }
 

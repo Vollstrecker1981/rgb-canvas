@@ -1,55 +1,65 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Label, Heading, Button, Toggle } from "widgets.slint";
+import { Label, Button, Toggle } from "widgets.slint";
 import { DeviceView } from "types.slint";
 
 export component DevicesPage inherits VerticalLayout {
     in property <[DeviceView]> devices;
     callback set-enabled(int, bool);
     callback identify(int);
+    property <bool> about;
 
-    padding: 28px;
-    spacing: 12px;
+    padding: 20px;
 
-    Heading { text: "Geräte"; }
-
-    for device[i] in root.devices: Rectangle {
-        height: 68px;
-        border-radius: Theme.radius;
-        background: Theme.card;
-        HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 16px;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                horizontal-stretch: 1;
-                Label { text: device.name; font-size: 15px; font-weight: 600; }
+    if !root.about: VerticalLayout {
+        for device[i] in root.devices: Rectangle {
+            height: 58px;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 20px;
+                Label { text: device.name; font-size: 17px; font-weight: 600; width: 220px; }
                 Label {
-                    text: device.kind + " · " + device.led-count + " LEDs";
+                    text: device.led-count + " LEDs";
                     color: Theme.muted;
-                    font-size: 12px;
+                    horizontal-stretch: 1;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button { text: "Gerät finden"; clicked => { root.identify(i); } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        label: device.name + " ein oder aus";
+                        checked: device.enabled;
+                        toggled(on) => { root.set-enabled(i, on); }
+                    }
                 }
             }
-            VerticalLayout {
-                alignment: center;
-                Button { text: "Blinken"; clicked => { root.identify(i); } }
-            }
-            VerticalLayout {
-                alignment: center;
-                Toggle {
-                    label: device.name + " ein oder aus";
-                    checked: device.enabled;
-                    toggled(on) => { root.set-enabled(i, on); }
-                }
-            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
         }
+        Label {
+            text: "Mit \"Gerät finden\" blinkt das Gerät zwei Sekunden lang weiß.";
+            color: Theme.muted;
+            height: 44px;
+        }
+    }
+    if root.about: VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            AboutSlint { width: 160px; height: 110px; }
+        }
+        Label { text: "Schrift: Barlow (SIL Open Font License)"; horizontal-alignment: center; }
     }
 
     Rectangle { vertical-stretch: 1; }
     HorizontalLayout {
         alignment: end;
-        AboutSlint { width: 120px; height: 90px; }
+        Button {
+            text: root.about ? "Zurück zu den Geräten" : "Über rgb-canvas";
+            clicked => { root.about = !root.about; }
+        }
     }
 }

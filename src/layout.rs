@@ -1,7 +1,7 @@
 //! Anordnung der Geräte auf der Fläche. Alle Maße sind Anteile der Fläche (0..1).
 
 /// Seitenverhältnis der Fläche (Breite / Höhe).
-pub const ASPECT: f32 = 1.6;
+pub const ASPECT: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
@@ -71,11 +71,11 @@ impl Placement {
 /// Sinnvolle Startanordnung für die simulierten Geräte, sonst ein Raster.
 pub fn default_placement(index: usize) -> Placement {
     const PRESET: [(f32, f32, f32, f32); 5] = [
-        (0.40, 0.70, 0.52, 0.28),
-        (0.82, 0.70, 0.10, 0.20),
-        (0.18, 0.27, 0.18, 0.29),
-        (0.44, 0.25, 0.08, 0.34),
-        (0.75, 0.22, 0.36, 0.07),
+        (0.40, 0.70, 0.46, 0.32),
+        (0.75, 0.70, 0.07, 0.26),
+        (0.14, 0.28, 0.14, 0.28),
+        (0.34, 0.28, 0.07, 0.38),
+        (0.67, 0.22, 0.40, 0.07),
     ];
     let (x, y, width, height) = PRESET.get(index).copied().unwrap_or_else(|| {
         let i = index - PRESET.len();

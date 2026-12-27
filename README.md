@@ -7,7 +7,7 @@ RGB-Beleuchtung unter Linux mit einer modernen Oberfläche. Die Hardware soll
 
 Entwurf der Oberfläche mit **simulierten Geräten**. Echte Hardware wird noch nicht angesteuert.
 
-- [x] Effektgalerie, Layout-Editor, Geräteliste
+- [x] Schreibtisch mit Effekten und Layout, Geräteliste, Tastaturbedienung
 - [ ] Anbindung an OpenRGB (lokal und über das Netzwerk)
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
 - [ ] Dienst ohne Oberfläche (z. B. auf Proxmox)

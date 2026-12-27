@@ -1,47 +1,24 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Label, Toggle, Slider } from "widgets.slint";
-import { EffectCard, DeviceView, LedDot } from "types.slint";
-import { EffectsPage } from "effects-page.slint";
-import { LayoutPage } from "layout-page.slint";
+import { Label, Toggle, Slider, Button } from "widgets.slint";
+import { EffectCard, DeviceView } from "types.slint";
+import { DeskPage } from "desk-page.slint";
 import { DevicesPage } from "devices-page.slint";
+import "fonts/Barlow-Regular.ttf";
+import "fonts/Barlow-Medium.ttf";
+import "fonts/Barlow-SemiBold.ttf";
+import "fonts/Barlow-Bold.ttf";
 
-export { EffectCard, DeviceView, LedDot }
-
-component NavItem inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked <=> touch.clicked;
-    height: 42px;
-    border-radius: 10px;
-    background: active ? Theme.accent.with-alpha(0.22) : touch.has-hover ? Theme.card : transparent;
-    animate background { duration: 120ms; }
-    accessible-role: tab;
-    accessible-label: text;
-    accessible-action-default => { touch.clicked(); }
-    Rectangle {
-        x: 0;
-        width: 3px;
-        height: 20px;
-        border-radius: 2px;
-        background: root.active ? Theme.accent : transparent;
-    }
-    Label {
-        x: 16px;
-        text: root.text;
-        color: root.active ? Theme.text : Theme.muted;
-        font-weight: 600;
-    }
-    touch := TouchArea { mouse-cursor: pointer; }
-}
+export { EffectCard, DeviceView }
 
 export component AppWindow inherits Window {
     title: "rgb-canvas";
     preferred-width: 1200px;
     preferred-height: 780px;
-    min-width: 940px;
-    min-height: 660px;
+    min-width: 960px;
+    min-height: 620px;
     background: Theme.bg;
+    default-font-family: "Barlow";
 
     in-out property <int> page: 0;
     in property <[EffectCard]> effects;
@@ -52,8 +29,10 @@ export component AppWindow inherits Window {
     in property <[color]> palette;
     in property <int> color-index;
     in property <[DeviceView]> devices;
-    in property <image> backdrop;
+    in property <image> desk;
     in property <bool> simulated;
+    out property <length> desk-width;
+    in-out property <int> selected-device: -1;
 
     callback select-effect(int);
     callback set-speed(float);
@@ -69,87 +48,76 @@ export component AppWindow inherits Window {
 
     init => { Palette.color-scheme = ColorScheme.dark; }
 
-    HorizontalLayout {
+    VerticalLayout {
         Rectangle {
-            width: 200px;
-            background: Theme.panel;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 6px;
-                Label {
-                    text: "rgb-canvas";
-                    font-size: 19px;
-                    font-weight: 800;
-                    height: 44px;
+            height: 58px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 10px;
+                Label { text: "rgb-canvas"; font-size: 21px; font-weight: 700; width: 132px; }
+                VerticalLayout {
+                    alignment: center;
+                    Button { text: "Schreibtisch"; current: root.page == 0; clicked => { root.page = 0; } }
                 }
-                NavItem { text: "Effekte"; active: root.page == 0; clicked => { root.page = 0; } }
-                NavItem { text: "Layout"; active: root.page == 1; clicked => { root.page = 1; } }
-                NavItem { text: "Geräte"; active: root.page == 2; clicked => { root.page = 2; } }
-                Rectangle { vertical-stretch: 1; }
-                if root.simulated: Label {
-                    text: "Vorschau mit simulierten Geräten. Deine Hardware wird noch nicht angesteuert.";
-                    wrap: word-wrap;
-                    color: #e8b45a;
-                    font-size: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Button { text: "Geräte"; current: root.page == 1; clicked => { root.page = 1; } }
+                }
+                Label {
+                    text: root.simulated ? "Nur Vorschau: simulierte Geräte" : "";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Label { text: "Helligkeit"; color: Theme.muted; }
+                VerticalLayout {
+                    alignment: center;
+                    width: 160px;
+                    Slider {
+                        label: "Helligkeit";
+                        value: root.brightness;
+                        changed(v) => { root.set-brightness(v); }
+                    }
+                }
+                Label { text: round(root.brightness * 100) + " %"; width: 44px; }
+                Label { text: root.power ? "Licht an" : "Licht aus"; width: 62px; horizontal-alignment: right; }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        label: "Beleuchtung ein oder aus";
+                        checked: root.power;
+                        toggled(on) => { root.set-power(on); }
+                    }
                 }
             }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
         }
 
-        VerticalLayout {
-            Rectangle {
-                height: 60px;
-                HorizontalLayout {
-                    padding-left: 28px;
-                    padding-right: 28px;
-                    spacing: 14px;
-                    alignment: end;
-                    Label { text: "Helligkeit"; color: Theme.muted; }
-                    VerticalLayout {
-                        alignment: center;
-                        width: 180px;
-                        Slider {
-                            label: "Helligkeit";
-                            value: root.brightness;
-                            changed(v) => { root.set-brightness(v); }
-                        }
-                    }
-                    Label { text: round(root.brightness * 100) + " %"; width: 44px; }
-                    Label { text: root.power ? "An" : "Aus"; color: Theme.muted; width: 28px; }
-                    VerticalLayout {
-                        alignment: center;
-                        Toggle {
-                            label: "Beleuchtung ein oder aus";
-                            checked: root.power;
-                            toggled(on) => { root.set-power(on); }
-                        }
-                    }
-                }
-                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-            }
-
-            if root.page == 0: EffectsPage {
-                effects: root.effects;
-                selected: root.selected-effect;
-                speed: root.speed;
-                palette: root.palette;
-                color-index: root.color-index;
-                select(i) => { root.select-effect(i); }
-                speed-changed(v) => { root.set-speed(v); }
-                color-picked(i) => { root.pick-color(i); }
-            }
-            if root.page == 1: LayoutPage {
-                devices: root.devices;
-                backdrop: root.backdrop;
-                move(i, x, y) => { root.move-device(i, x, y); }
-                resize(i, s) => { root.resize-device(i, s); }
-                rotate(i, r) => { root.rotate-device(i, r); }
-                reset => { root.reset-layout(); }
-            }
-            if root.page == 2: DevicesPage {
-                devices: root.devices;
-                set-enabled(i, on) => { root.enable-device(i, on); }
-                identify(i) => { root.identify-device(i); }
-            }
+        if root.page == 0: DeskPage {
+            effects: root.effects;
+            selected-effect: root.selected-effect;
+            speed: root.speed;
+            palette: root.palette;
+            color-index: root.color-index;
+            devices: root.devices;
+            desk: root.desk;
+            selected-device <=> root.selected-device;
+            changed desk-width => { root.desk-width = self.desk-width; }
+            init => { root.desk-width = self.desk-width; }
+            select-effect(i) => { root.select-effect(i); }
+            speed-changed(v) => { root.set-speed(v); }
+            color-picked(i) => { root.pick-color(i); }
+            move(i, x, y) => { root.move-device(i, x, y); }
+            resize(i, s) => { root.resize-device(i, s); }
+            rotate(i, r) => { root.rotate-device(i, r); }
+            reset => { root.reset-layout(); }
+        }
+        if root.page == 1: DevicesPage {
+            devices: root.devices;
+            set-enabled(i, on) => { root.enable-device(i, on); }
+            identify(i) => { root.identify-device(i); }
         }
     }
 }

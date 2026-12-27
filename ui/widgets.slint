@@ -2,60 +2,95 @@ import { Theme } from "theme.slint";
 
 export component Label inherits Text {
     color: Theme.text;
-    font-size: 14px;
+    font-size: 15px;
     vertical-alignment: center;
 }
 
-export component Heading inherits Label {
-    font-size: 24px;
-    font-weight: 700;
+// Sichtbarer Rahmen für das Element, das gerade die Tastatur hat.
+export component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    in property <length> radius: 8px;
+    if shown: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 2px;
+        border-color: Theme.text;
+        border-radius: root.radius;
+    }
 }
 
 export component Button inherits Rectangle {
     in property <string> text;
-    in property <bool> primary;
-    callback clicked <=> touch.clicked;
+    in property <bool> current;
+    callback clicked;
     height: 34px;
-    min-width: label.preferred-width + 32px;
-    border-radius: 9px;
-    background: primary ? (touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent)
-        : (touch.has-hover ? Theme.card-hover.brighter(20%) : Theme.card-hover);
-    animate background { duration: 120ms; }
+    min-width: label.preferred-width + 28px;
+    border-radius: 5px;
+    background: current ? Theme.text : touch.has-hover ? Theme.hover : Theme.raised;
+    forward-focus: focus;
     accessible-role: button;
     accessible-label: text;
-    accessible-action-default => { touch.clicked(); }
+    accessible-action-default => { root.clicked(); }
     label := Label {
         text: root.text;
+        color: root.current ? Theme.bg : Theme.text;
+        font-weight: 500;
         horizontal-alignment: center;
     }
-    touch := TouchArea { mouse-cursor: pointer; }
+    FocusRing { shown: focus.has-focus; }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
 }
 
 export component Toggle inherits Rectangle {
     in property <bool> checked;
     in property <string> label;
     callback toggled(bool);
-    width: 46px;
-    height: 26px;
-    border-radius: 13px;
-    background: checked ? Theme.accent : Theme.line;
-    animate background { duration: 150ms; }
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: checked ? Theme.text : Theme.line;
     accessible-role: switch;
     accessible-label: label;
     accessible-checkable: true;
     accessible-checked: checked;
     accessible-action-default => { root.toggled(!root.checked); }
     Rectangle {
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
-        background: white;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.checked ? Theme.bg : Theme.text;
         x: root.checked ? parent.width - self.width - 3px : 3px;
-        animate x { duration: 150ms; easing: ease-out; }
+        animate x { duration: 120ms; easing: ease-out; }
     }
+    FocusRing { shown: focus.has-focus; radius: 15px; }
     TouchArea {
         mouse-cursor: pointer;
         clicked => { root.toggled(!root.checked); }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            reject
+        }
     }
 }
 
@@ -66,8 +101,8 @@ export component Slider inherits Rectangle {
     in property <string> label;
     callback changed(float);
     property <float> ratio: clamp((value - minimum) / (maximum - minimum), 0, 1);
-    height: 24px;
-    min-width: 120px;
+    height: 22px;
+    min-width: 110px;
     accessible-role: slider;
     accessible-label: label;
     accessible-value: value;
@@ -75,32 +110,50 @@ export component Slider inherits Rectangle {
     accessible-value-maximum: maximum;
 
     function pick(px: length) {
-        root.changed(minimum + (maximum - minimum) * clamp((px - 9px) / (root.width - 18px), 0, 1));
+        root.changed(minimum + (maximum - minimum) * clamp((px - 8px) / (root.width - 16px), 0, 1));
+    }
+    function step(direction: float) {
+        root.changed(clamp(root.value + direction * (maximum - minimum) / 20, minimum, maximum));
     }
 
     Rectangle {
-        height: 6px;
-        border-radius: 3px;
+        height: 4px;
+        border-radius: 2px;
         background: Theme.line;
         Rectangle {
             x: 0;
-            width: 9px + (parent.width - 18px) * root.ratio;
-            border-radius: 3px;
-            background: Theme.accent;
+            width: 8px + (parent.width - 16px) * root.ratio;
+            border-radius: 2px;
+            background: Theme.text;
         }
     }
     Rectangle {
         x: (root.width - self.width) * root.ratio;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
-        background: white;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.text;
     }
-    touch := TouchArea {
+    FocusRing { shown: focus.has-focus; }
+    TouchArea {
         mouse-cursor: pointer;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.pick(self.mouse-x); }
         }
         moved => { if (self.pressed) { root.pick(self.mouse-x); } }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) {
+                root.step(-1);
+                return accept;
+            }
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
     }
 }

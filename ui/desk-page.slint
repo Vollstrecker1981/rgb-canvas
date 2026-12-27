@@ -1,0 +1,263 @@
+import { Theme } from "theme.slint";
+import { Label, Button, Slider, FocusRing } from "widgets.slint";
+import { EffectCard, DeviceView } from "types.slint";
+
+component EffectTile inherits Rectangle {
+    in property <EffectCard> effect;
+    in property <bool> selected;
+    callback clicked;
+    forward-focus: focus;
+    accessible-role: button;
+    accessible-label: effect.name;
+    accessible-description: effect.description;
+    accessible-action-default => { root.clicked(); }
+
+    frame := Rectangle {
+        height: parent.height - 24px;
+        y: 0;
+        border-radius: 5px;
+        border-width: root.selected ? 2px : 0px;
+        border-color: Theme.text;
+        Image {
+            x: root.selected ? 4px : 0px;
+            y: self.x;
+            width: parent.width - 2 * self.x;
+            height: parent.height - 2 * self.y;
+            source: root.effect.preview;
+            image-fit: fill;
+        }
+        FocusRing { shown: focus.has-focus; }
+    }
+    Label {
+        y: parent.height - 20px;
+        height: 20px;
+        text: root.effect.name;
+        color: root.selected || touch.has-hover ? Theme.text : Theme.muted;
+        font-weight: root.selected ? 600 : 400;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := FocusScope {
+        width: 0;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component DeskPage inherits VerticalLayout {
+    in property <[EffectCard]> effects;
+    in property <int> selected-effect;
+    in property <float> speed;
+    in property <[color]> palette;
+    in property <int> color-index;
+    in property <[DeviceView]> devices;
+    in property <image> desk;
+    in-out property <int> selected-device: -1;
+    // Gewünschte Bildbreite für das Zeichnen des Tischs.
+    out property <length> desk-width;
+    callback select-effect(int);
+    callback speed-changed(float);
+    callback color-picked(int);
+    callback move(int, float, float);
+    callback resize(int, float);
+    callback rotate(int, float);
+    callback reset();
+
+    padding: 20px;
+    padding-top: 14px;
+    spacing: 14px;
+
+    area := Rectangle {
+        vertical-stretch: 1;
+        canvas := Rectangle {
+            width: min(area.width, area.height * 2);
+            height: self.width / 2;
+            x: (area.width - self.width) / 2;
+            y: (area.height - self.height) / 2;
+            border-radius: 6px;
+            clip: true;
+            init => { root.desk-width = self.width; }
+            changed width => { root.desk-width = self.width; }
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.desk;
+                image-fit: fill;
+            }
+            TouchArea {
+                clicked => { root.selected-device = -1; }
+            }
+
+            for device[i] in root.devices: Rectangle {
+                x: device.left * canvas.width;
+                y: device.top * canvas.height;
+                width: device.width * canvas.width;
+                height: device.height * canvas.height;
+                forward-focus: device-focus;
+                accessible-role: button;
+                accessible-label: device.name;
+                accessible-action-default => { root.selected-device = i; }
+
+                TouchArea {
+                    mouse-cursor: self.pressed ? grabbing : grab;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            root.selected-device = i;
+                            device-focus.focus();
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.move(i,
+                                (self.mouse-x - self.pressed-x) / canvas.width,
+                                (self.mouse-y - self.pressed-y) / canvas.height);
+                        }
+                    }
+                }
+                device-focus := FocusScope {
+                    width: 0;
+                    focus-changed-event => {
+                        if (self.has-focus) { root.selected-device = i; }
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.LeftArrow) { root.move(i, -0.01, 0); return accept; }
+                        if (e.text == Key.RightArrow) { root.move(i, 0.01, 0); return accept; }
+                        if (e.text == Key.UpArrow) { root.move(i, 0, -0.01); return accept; }
+                        if (e.text == Key.DownArrow) { root.move(i, 0, 0.01); return accept; }
+                        reject
+                    }
+                }
+            }
+
+            for device in root.devices: Label {
+                x: (device.left + device.width / 2) * canvas.width - self.width / 2;
+                y: (device.top + device.height) * canvas.height + 12px;
+                text: device.name;
+                font-size: 13px;
+                color: Theme.muted;
+            }
+
+            if root.selected-device < 0: Label {
+                x: 14px;
+                y: parent.height - self.height - 10px;
+                text: "Ziehe die Geräte dorthin, wo sie bei dir stehen.";
+                font-size: 13px;
+                color: Theme.muted;
+            }
+        }
+    }
+
+    // Einstellungen: entweder für das gewählte Gerät oder für den Effekt.
+    Rectangle {
+        height: 34px;
+        if root.selected-device >= 0: HorizontalLayout {
+            spacing: 14px;
+            Label { text: root.devices[root.selected-device].name; font-weight: 600; }
+            Label { text: "Größe"; color: Theme.muted; }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    label: "Größe";
+                    minimum: 0.4;
+                    maximum: 2;
+                    value: root.devices[root.selected-device].size;
+                    changed(v) => { root.resize(root.selected-device, v); }
+                }
+            }
+            Label { text: "Drehung"; color: Theme.muted; }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    label: "Drehung";
+                    minimum: 0;
+                    maximum: 360;
+                    value: root.devices[root.selected-device].rotation;
+                    changed(v) => { root.rotate(root.selected-device, v); }
+                }
+            }
+            Label {
+                text: round(root.devices[root.selected-device].rotation) + "°";
+                width: 38px;
+            }
+            Button { text: "Alle zurücksetzen"; clicked => { root.reset(); } }
+            Button { text: "Fertig"; clicked => { root.selected-device = -1; } }
+        }
+        if root.selected-device < 0: HorizontalLayout {
+            spacing: 14px;
+            Label {
+                text: root.effects[root.selected-effect].description;
+                color: Theme.muted;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.effects[root.selected-effect].uses-color: HorizontalLayout {
+                spacing: 8px;
+                for swatch[i] in root.palette: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: swatch;
+                        border-width: i == root.color-index ? 3px : 0px;
+                        border-color: Theme.text;
+                        forward-focus: swatch-focus;
+                        accessible-role: button;
+                        accessible-label: "Farbe " + (i + 1);
+                        accessible-action-default => { root.color-picked(i); }
+                        FocusRing { shown: swatch-focus.has-focus; radius: 15px; }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.color-picked(i); }
+                        }
+                        swatch-focus := FocusScope {
+                            width: 0;
+                            key-pressed(e) => {
+                                if (e.text == " " || e.text == Key.Return) {
+                                    root.color-picked(i);
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                    }
+                }
+            }
+            Label { text: "Tempo"; color: Theme.muted; }
+            VerticalLayout {
+                alignment: center;
+                width: 160px;
+                Slider {
+                    label: "Tempo";
+                    minimum: 0.1;
+                    maximum: 3;
+                    value: root.speed;
+                    changed(v) => { root.speed-changed(v); }
+                }
+            }
+        }
+    }
+
+    strip := Rectangle {
+        height: 100px;
+        for effect[i] in root.effects: EffectTile {
+            x: i * (self.width + 10px);
+            width: (strip.width - (root.effects.length - 1) * 10px) / root.effects.length;
+            height: strip.height;
+            effect: effect;
+            selected: i == root.selected-effect;
+            clicked => {
+                root.selected-device = -1;
+                root.select-effect(i);
+            }
+        }
+    }
+}

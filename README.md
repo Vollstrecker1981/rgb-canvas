@@ -5,14 +5,15 @@ RGB-Beleuchtung unter Linux mit einer modernen Oberfläche. Die Hardware soll
 
 ## Stand
 
-Entwurf der Oberfläche mit **simulierten Geräten**. Echte Hardware wird noch nicht angesteuert.
+Lampen aus **Home Assistant** folgen den Effekten. PC-Geräte (Tastatur, Maus, Lüfter) sind noch **simuliert**.
 
 - [x] 3D-Raum (Grafikkarte über wgpu), Effekte, Geräteliste, Tastaturbedienung
 - [x] Standorte und Lichteinstellungen werden gespeichert
 - [ ] Anbindung an OpenRGB (lokal und über das Netzwerk)
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
 - [ ] Dienst ohne Oberfläche (z. B. auf Proxmox)
-- [ ] MCP-Server und Home Assistant
+- [x] Lampen über Home Assistant
+- [ ] MCP-Server
 - [x] AppImage zum Herunterladen (Testversion)
 - [x] Einrichten: Möbel und Geräte hinzufügen, verschieben, löschen
 - [x] Grundriss (auch L-Form und schräge Wände) und Raumgröße einstellen
@@ -40,6 +41,24 @@ chmod +x ~/Downloads/rgb-canvas-x86_64.AppImage
 ```bash
 SLINT_WGPU_CPU=1 ~/Downloads/rgb-canvas-x86_64.AppImage
 ```
+
+**Lampen aus Home Assistant verbinden**
+
+1. In Home Assistant links unten auf deinen Namen, Reiter **Sicherheit**, ganz unten
+   **Langlebige Zugriffstoken** → Token erstellen und kopieren.
+2. In rgb-canvas auf **Geräte**: Adresse (z. B. `homeassistant.local:8123`) und Token eintragen,
+   **Verbinden**.
+3. Bei jeder gewünschten Lampe **In den Raum**. Heißt dort schon ein Gerät so, wird es
+   verbunden. **Finden** lässt die Lampe blinken.
+4. Oben **Lampen steuern** einschalten. Beim Ausschalten und beim Beenden bekommt jede Lampe
+   ihren vorherigen Zustand zurück.
+
+Jede Lampe und jeder Streifen hat über Home Assistant **eine** Farbe. Folgt eine Lampe nur
+ruckelnd oder gar nicht, neben ihrem Namen **normal** auf **träge** stellen. Stürzt die App ab,
+wird der alte Zustand nicht wiederhergestellt.
+
+Das Token steht in `~/.config/rgb-canvas/homeassistant.json`, nur für deinen Benutzer lesbar.
+**Trennen** löscht die Datei. Bei `http://` geht es unverschlüsselt durchs Heimnetz.
 
 **Raum einrichten**
 

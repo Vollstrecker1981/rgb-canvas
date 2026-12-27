@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Toggle, Slider, Button } from "widgets.slint";
-import { EffectCard, DeviceView, FurnitureView, PlanMark } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView, PlanMark, LampView } from "types.slint";
 import { RoomPage } from "room-page.slint";
 import { DevicesPage } from "devices-page.slint";
 import "fonts/Barlow-Regular.ttf";
@@ -9,7 +9,7 @@ import "fonts/Barlow-Medium.ttf";
 import "fonts/Barlow-SemiBold.ttf";
 import "fonts/Barlow-Bold.ttf";
 
-export { EffectCard, DeviceView, FurnitureView, PlanMark }
+export { EffectCard, DeviceView, FurnitureView, PlanMark, LampView }
 
 export component AppWindow inherits Window {
     title: "rgb-canvas";
@@ -30,7 +30,19 @@ export component AppWindow inherits Window {
     in property <int> color-index;
     in property <[DeviceView]> devices;
     in property <image> room;
-    in property <bool> simulated;
+    in property <string> note;
+    in property <bool> lamps-on;
+    in property <int> ha-state;
+    in property <string> ha-message;
+    in property <string> ha-url;
+    in property <[LampView]> ha-lamps;
+    callback set-lamps(bool);
+    callback ha-connect(string, string);
+    callback ha-disconnect();
+    callback ha-reload();
+    callback add-lamp(int);
+    callback cycle-pace(int);
+    callback unlink(int);
     in property <string> version;
     out property <length> view-width;
     out property <length> view-height;
@@ -102,7 +114,8 @@ export component AppWindow inherits Window {
                     Button { text: "Geräte"; current: root.page == 1; clicked => { root.page = 1; } }
                 }
                 Label {
-                    text: root.simulated ? "Nur Vorschau: simulierte Geräte" : "";
+                    text: root.note;
+                    overflow: elide;
                     color: Theme.muted;
                     font-size: 13px;
                     horizontal-alignment: center;
@@ -111,7 +124,7 @@ export component AppWindow inherits Window {
                 Label { text: "Helligkeit"; color: Theme.muted; }
                 VerticalLayout {
                     alignment: center;
-                    width: 160px;
+                    width: 120px;
                     Slider {
                         label: "Helligkeit";
                         value: root.brightness;
@@ -119,6 +132,16 @@ export component AppWindow inherits Window {
                     }
                 }
                 Label { text: round(root.brightness * 100) + " %"; width: 44px; }
+                if root.ha-state == 2 || root.lamps-on: Label { text: "Lampen steuern"; }
+                if root.ha-state == 2 || root.lamps-on: VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        label: "Echte Lampen steuern";
+                        checked: root.lamps-on;
+                        toggled(on) => { root.set-lamps(on); }
+                    }
+                }
+                Rectangle { width: 6px; }
                 Label { text: root.power ? "Licht an" : "Licht aus"; width: 62px; horizontal-alignment: right; }
                 VerticalLayout {
                     alignment: center;
@@ -193,6 +216,16 @@ export component AppWindow inherits Window {
         if root.page == 1: DevicesPage {
             devices: root.devices;
             version: root.version;
+            ha-state: root.ha-state;
+            ha-message: root.ha-message;
+            ha-url: root.ha-url;
+            lamps: root.ha-lamps;
+            connect(u, t) => { root.ha-connect(u, t); }
+            disconnect => { root.ha-disconnect(); }
+            reload => { root.ha-reload(); }
+            add-lamp(i) => { root.add-lamp(i); }
+            cycle-pace(i) => { root.cycle-pace(i); }
+            unlink(i) => { root.unlink(i); }
             set-enabled(i, on) => { root.enable-device(i, on); }
             identify(i) => { root.identify-device(i); }
         }

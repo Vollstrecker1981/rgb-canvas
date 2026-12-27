@@ -10,9 +10,10 @@ use crate::backend::DeviceInfo;
 use crate::control::Command;
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
+use crate::lamps::Link;
 use crate::layout::{Furniture, Kind, Placement, Room};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceSettings {
     pub position: [f32; 3],
     pub yaw: f32,
@@ -21,6 +22,8 @@ pub struct DeviceSettings {
     /// Nur bei selbst angelegten Geräten: Art und LED-Zahl zum Wiederherstellen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<(Kind, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<Link>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +63,7 @@ impl Settings {
                         .info
                         .added
                         .then(|| (device.info.kind, scene.led_count_of(device))),
+                    lamp: device.lamp.clone(),
                 },
             );
         }
@@ -118,6 +122,7 @@ impl Settings {
             placement.move_by([0.0; 3], &room);
             device.placement = placement;
             device.enabled = saved.enabled;
+            device.lamp = saved.lamp.clone();
         }
         scene.advance(0.0);
     }
@@ -167,6 +172,40 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     }
     let temporary = path.with_extension("json.tmp");
     std::fs::write(&temporary, serde_json::to_string_pretty(settings)?)?;
+    std::fs::rename(temporary, path)
+}
+
+/// Adresse und Zugangsschlüssel für Home Assistant.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Access {
+    pub url: String,
+    pub token: String,
+}
+
+/// Eigene Datei neben den Einstellungen.
+pub fn access_path(settings: &Path) -> PathBuf {
+    settings.with_file_name("homeassistant.json")
+}
+
+pub fn load_access(path: &Path) -> Option<Access> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// Nur für den eigenen Benutzer lesbar: der Schlüssel öffnet das ganze Haus.
+pub fn save_access(path: &Path, access: &Access) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&temporary);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?
+        .write_all(serde_json::to_string(access)?.as_bytes())?;
     std::fs::rename(temporary, path)
 }
 
@@ -243,6 +282,23 @@ mod tests {
     }
 
     #[test]
+    fn access_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder("access");
+        let path = access_path(&dir.join("config.json"));
+        let access = Access {
+            url: "http://ha.local:8123".into(),
+            token: "geheim".into(),
+        };
+        save_access(&path, &access).unwrap();
+        save_access(&path, &access).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(load_access(&path) == Some(access));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn room_is_restored_and_a_broken_one_ignored() {
         let mut changed = scene();
         changed.room = Room::rectangle([1.0, 0.0], 8.0, 3.0, 3.0);
@@ -280,8 +336,11 @@ mod tests {
             scale: 50.0,
             enabled: true,
             added: None,
+            lamp: None,
         };
-        saved.devices.insert("Nicht angeschlossen".into(), far);
+        saved
+            .devices
+            .insert("Nicht angeschlossen".into(), far.clone());
         saved.devices.insert("Maus".into(), far);
         let mut target = scene();
         saved.apply(&mut target);

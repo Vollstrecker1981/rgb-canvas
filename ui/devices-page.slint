@@ -1,7 +1,8 @@
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Button, Toggle } from "widgets.slint";
-import { DeviceView } from "types.slint";
+import { DeviceView, LampView } from "types.slint";
+import { HaPanel } from "ha-panel.slint";
 
 export component DevicesPage inherits VerticalLayout {
     in property <[DeviceView]> devices;
@@ -12,38 +13,82 @@ export component DevicesPage inherits VerticalLayout {
 
     padding: 20px;
 
-    if !root.about: VerticalLayout {
-        for device[i] in root.devices: Rectangle {
-            height: 58px;
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 20px;
-                Label { text: device.name; font-size: 17px; font-weight: 600; width: 220px; }
-                Label {
-                    text: device.led-count == 1 ? "1 LED" : device.led-count + " LEDs";
-                    color: Theme.muted;
-                    horizontal-stretch: 1;
-                }
+    in property <int> ha-state;
+    in property <string> ha-message;
+    in property <string> ha-url;
+    in property <[LampView]> lamps;
+    callback connect(string, string);
+    callback disconnect();
+    callback reload();
+    callback add-lamp(int);
+    callback cycle-pace(int);
+    callback unlink(int);
+
+    if !root.about: HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 24px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            ScrollView {
+                vertical-stretch: 1;
                 VerticalLayout {
-                    alignment: center;
-                    Button { text: "Gerät finden"; clicked => { root.identify(i); } }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Toggle {
-                        label: device.name + " ein oder aus";
-                        checked: device.enabled;
-                        toggled(on) => { root.set-enabled(i, on); }
+                    alignment: start;
+                    padding-right: 12px;
+                    for device[i] in root.devices: Rectangle {
+                        height: 54px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Label { text: device.name; font-size: 16px; font-weight: 600; overflow: elide; }
+                                Label { text: device.detail; font-size: 12px; color: Theme.muted; overflow: elide; }
+                            }
+                            if device.pace != "": VerticalLayout {
+                                alignment: center;
+                                Button { text: device.pace; min-width: 74px; clicked => { root.cycle-pace(i); } }
+                            }
+                            if device.pace != "": VerticalLayout {
+                                alignment: center;
+                                Button { text: "Lösen"; clicked => { root.unlink(i); } }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button { text: "Finden"; clicked => { root.identify(i); } }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Toggle {
+                                    label: device.name + " ein oder aus";
+                                    checked: device.enabled;
+                                    toggled(on) => { root.set-enabled(i, on); }
+                                }
+                            }
+                        }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                     }
                 }
             }
-            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            Label {
+                text: "„Finden“ lässt das Gerät zwei Sekunden aufleuchten. „schnell“, „normal“, „träge“: wie oft eine echte Lampe neue Farben bekommt.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
         }
-        Label {
-            text: "Mit \"Gerät finden\" blinkt das Gerät zwei Sekunden lang weiß.";
-            color: Theme.muted;
-            height: 44px;
+        Rectangle { width: 1px; background: Theme.line; }
+        HaPanel {
+            width: 340px;
+            state: root.ha-state;
+            message: root.ha-message;
+            saved-url: root.ha-url;
+            lamps: root.lamps;
+            connect(u, t) => { root.connect(u, t); }
+            disconnect => { root.disconnect(); }
+            reload => { root.reload(); }
+            add(i) => { root.add-lamp(i); }
         }
     }
     if root.about: VerticalLayout {
@@ -56,8 +101,8 @@ export component DevicesPage inherits VerticalLayout {
         Label { text: "Schrift: Barlow (SIL Open Font License)"; horizontal-alignment: center; }
     }
 
-    Rectangle { vertical-stretch: 1; }
     HorizontalLayout {
+        padding-top: 8px;
         alignment: end;
         Button {
             text: root.about ? "Zurück zu den Geräten" : "Über rgb-canvas";

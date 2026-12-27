@@ -15,6 +15,7 @@ use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb};
 use rgb_canvas::engine::{self, Scene};
+use rgb_canvas::lamps::{Lamps, State, Status};
 use rgb_canvas::layout::{FurnitureKind, Kind, Placement};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{
@@ -33,6 +34,21 @@ const PALETTE: [Rgb; 7] = [
     Rgb(40, 230, 110),
     Rgb(255, 255, 255),
 ];
+
+/// Zeile unter dem Gerätenamen.
+fn detail(device: &engine::Device, leds: usize, status: &Status) -> String {
+    let Some(link) = &device.lamp else {
+        let unit = if leds == 1 { "LED" } else { "LEDs" };
+        return format!("{leds} {unit}, nur Vorschau");
+    };
+    match status.lights.iter().find(|l| l.entity == link.entity) {
+        Some(light) => format!("Home Assistant: {}", light.name),
+        None if status.state == State::Connected => {
+            format!("In Home Assistant nicht gefunden: {}", link.entity)
+        }
+        None => format!("Home Assistant: {}", link.entity),
+    }
+}
 
 fn color(c: Rgb) -> Color {
     Color::from_rgb_u8(c.0, c.1, c.2)
@@ -57,6 +73,8 @@ struct Ui {
     renderer: RefCell<Option<gpu::Renderer>>,
     camera: Cell<view::Camera>,
     editor: RefCell<Editor>,
+    lamps: RefCell<Lamps>,
+    lamp_list: Rc<VecModel<LampView>>,
 }
 
 /// Schreibt die Einstellungen, sobald sie sich geändert haben.
@@ -107,6 +125,8 @@ impl Ui {
         // Von Beschriftungen, die sich überdecken würden, bleibt nur die erste stehen,
         // außer beim gewählten Gerät.
         let mut taken: Vec<(f32, f32)> = Vec::new();
+        let status = self.lamps.borrow().status();
+        self.show_lamps(app, &scene, &status);
         for (i, device) in scene.devices.iter().enumerate() {
             let p = device.placement;
             let below = glam::Vec3::from(p.position)
@@ -134,6 +154,8 @@ impl Ui {
                 height: p.position[1],
                 rotation: p.yaw,
                 size: p.scale,
+                detail: detail(device, scene.led_count(i), &status).into(),
+                pace: device.lamp.as_ref().map_or("", |l| l.pace.name()).into(),
             };
             match self.devices.row_data(i) {
                 Some(old) if old != view => self.devices.set_row_data(i, view),
@@ -143,6 +165,63 @@ impl Ui {
         }
         while self.devices.row_count() > scene.devices.len() {
             self.devices.remove(scene.devices.len());
+        }
+    }
+
+    /// Verbindung, Lampenliste und Schalter.
+    fn show_lamps(&self, app: &AppWindow, scene: &Scene, status: &Status) {
+        let linked = scene.devices.iter().filter(|d| d.lamp.is_some()).count();
+        let (state, message) = match &status.state {
+            State::Off => (0, String::new()),
+            State::Connecting => (1, "Verbindet …".into()),
+            State::Connected => (
+                2,
+                format!("Verbunden, {} Lampen gefunden.", status.lights.len()),
+            ),
+            State::Failed(why) => (3, why.clone()),
+        };
+        app.set_ha_state(state);
+        app.set_ha_message(message.into());
+        app.set_lamps_on(scene.lamps_on);
+        let note = match (scene.lamps_on, linked) {
+            (true, _) if state != 2 => "Keine Verbindung zu Home Assistant".into(),
+            (true, 1) => "Steuert 1 Lampe".into(),
+            (true, n) => format!("Steuert {n} Lampen"),
+            (false, 0) => "Nur Vorschau: simulierte Geräte".into(),
+            (false, _) => "Nur Vorschau: Lampen bleiben unverändert".into(),
+        };
+        app.set_note(note.into());
+
+        let mut area = None;
+        let views: Vec<LampView> = status
+            .lights
+            .iter()
+            .map(|light| {
+                let heading = if area == Some(&light.area) {
+                    String::new()
+                } else if light.area.is_empty() {
+                    "Ohne Bereich".into()
+                } else {
+                    light.area.clone()
+                };
+                area = Some(&light.area);
+                LampView {
+                    name: light.name.as_str().into(),
+                    heading: heading.into(),
+                    note: if light.color { "" } else { "nur Helligkeit" }.into(),
+                    placed: scene.device_of(&light.entity).is_some(),
+                }
+            })
+            .collect();
+        while self.lamp_list.row_count() > views.len() {
+            self.lamp_list.remove(views.len());
+        }
+        for (i, view) in views.into_iter().enumerate() {
+            match self.lamp_list.row_data(i) {
+                Some(old) if old != view => self.lamp_list.set_row_data(i, view),
+                Some(_) => {}
+                None => self.lamp_list.push(view),
+            }
         }
     }
 
@@ -332,6 +411,13 @@ fn main() -> Result<(), slint::PlatformError> {
             uses_color: e.uses_color(),
         })
         .collect();
+    // Gespeicherte Verbindung wieder aufbauen; gesteuert wird erst auf Knopfdruck.
+    let lamps = Lamps::start(&scene);
+    let access_path = config::default_path().map(|p| config::access_path(&p));
+    if let Some(access) = access_path.as_deref().and_then(config::load_access) {
+        app.set_ha_url(access.url.as_str().into());
+        lamps.connect(&access.url, &access.token);
+    }
     let ui = Rc::new(Ui {
         scene,
         effects: Rc::new(VecModel::from(cards)),
@@ -339,6 +425,8 @@ fn main() -> Result<(), slint::PlatformError> {
         renderer: RefCell::new(None),
         camera: Cell::new(view::Camera::framing(0, &Default::default())),
         editor: RefCell::new(Editor::default()),
+        lamps: RefCell::new(lamps),
+        lamp_list: Rc::new(VecModel::default()),
     });
 
     // Der gespeicherte Raum kann größer oder kleiner als das Beispiel sein.
@@ -374,7 +462,7 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     app.set_furniture_catalog(names(FurnitureKind::ALL.iter().map(|k| k.name()).collect()));
     app.set_device_catalog(names(Kind::ALL.iter().map(|k| k.name()).collect()));
-    app.set_simulated(true);
+    app.set_ha_lamps(ui.lamp_list.clone().into());
     ui.refresh(&app);
 
     // Jede Aktion ändert die Szene und zeigt das Ergebnis sofort an.
@@ -536,6 +624,62 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_reset_layout, |ui, app, scene| {
         ui.editor.borrow_mut().reset_layout(&mut scene);
     });
+    on!(on_set_lamps, |ui, app, scene, on| {
+        scene.apply(Command::SetLampControl(on));
+    });
+    on!(on_add_lamp, |ui, app, scene, i| {
+        if let Some(light) = ui.lamps.borrow().status().lights.get(i as usize) {
+            ui.editor.borrow_mut().add_lamp(&mut scene, light);
+        }
+    });
+    on!(on_cycle_pace, |ui, app, scene, i| {
+        if let Some(link) = scene
+            .devices
+            .get_mut(i as usize)
+            .and_then(|d| d.lamp.as_mut())
+        {
+            link.pace = link.pace.next();
+        }
+    });
+    on!(on_unlink, |ui, app, scene, i| {
+        ui.editor.borrow_mut().unlink(&mut scene, i as usize);
+    });
+    let file = access_path.clone();
+    on!(on_ha_connect, |ui, app, scene, url, token| {
+        let url = url.trim().to_string();
+        let mut token = token.trim().to_string();
+        // Leeres Feld: den gespeicherten Schlüssel nehmen, aber nur für dieselbe Adresse.
+        if token.is_empty() {
+            if let Some(saved) = file.as_deref().and_then(config::load_access) {
+                if saved.url == url {
+                    token = saved.token;
+                }
+            }
+        }
+        if let Some(path) = &file {
+            let access = config::Access {
+                url: url.clone(),
+                token: token.clone(),
+            };
+            if let Err(error) = config::save_access(path, &access) {
+                eprintln!("Zugang nicht gespeichert: {error}");
+            }
+        }
+        app.set_ha_url(url.as_str().into());
+        ui.lamps.borrow().connect(&url, &token);
+    });
+    let file = access_path.clone();
+    on!(on_ha_disconnect, |ui, app, scene| {
+        scene.apply(Command::SetLampControl(false));
+        ui.lamps.borrow().disconnect();
+        if let Some(path) = &file {
+            let _ = std::fs::remove_file(path);
+        }
+        app.set_ha_url("".into());
+    });
+    on!(on_ha_reload, |ui, app, scene| {
+        ui.lamps.borrow().reload();
+    });
     on!(on_enable_device, |ui, app, scene, i, on| {
         scene.apply(Command::EnableDevice(i as usize, on));
     });
@@ -553,6 +697,7 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
     let last_scene = ui.scene.clone();
+    let last_ui = ui.clone();
 
     let timer = slint::Timer::default();
     let weak = app.as_weak();
@@ -568,7 +713,26 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
 
+    // Auch beim Abmelden oder Strg+C ordentlich enden, damit die Lampen zurückgehen.
+    for signal in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Err(error) = signal_hook::flag::register(signal, stop.clone()) {
+            eprintln!("Signal nicht abfangbar: {error}");
+            continue;
+        }
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = slint::invoke_from_event_loop(|| {
+                let _ = slint::quit_event_loop();
+            });
+        });
+    }
+
     app.run()?;
     autosave.run(&last_scene);
+    // Die echten Lampen gehen in ihren alten Zustand zurück.
+    last_ui.lamps.borrow_mut().stop();
     Ok(())
 }

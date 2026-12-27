@@ -13,6 +13,8 @@ pub enum Command {
     SetPower(bool),
     EnableDevice(usize, bool),
     Identify(usize),
+    /// Echte Lampen steuern oder in Ruhe lassen.
+    SetLampControl(bool),
 }
 // Standorte ändert vorerst nur die Oberfläche direkt an der Szene.
 
@@ -32,6 +34,7 @@ impl Scene {
                 }
             }
             Command::Identify(device) => self.identify(device),
+            Command::SetLampControl(on) => self.lamps_on = on,
         }
     }
 }

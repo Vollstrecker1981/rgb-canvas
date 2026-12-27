@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use crate::backend::{Backend, DeviceInfo};
 use crate::effects::{Effect, Rgb};
+use crate::ha::Light;
+use crate::lamps::{Link, Pace};
 use crate::layout::{self, Furniture, Kind, Placement, Room, Vec3};
 
 const FRAME: Duration = Duration::from_millis(33);
@@ -14,6 +16,8 @@ const IDENTIFY_SECONDS: f32 = 2.0;
 #[derive(Clone)]
 pub struct Device {
     pub info: DeviceInfo,
+    /// Verbundene Lampe in Home Assistant.
+    pub lamp: Option<Link>,
     pub placement: Placement,
     pub enabled: bool,
     local: Vec<Vec3>,
@@ -26,6 +30,7 @@ impl Device {
             local: info.kind.led_positions(info.leds),
             placement: info.placement,
             info,
+            lamp: None,
             enabled: true,
             identify_until: 0.0,
         }
@@ -43,6 +48,8 @@ pub struct Scene {
     pub speed: f32,
     pub brightness: f32,
     pub power: bool,
+    /// Ob verbundene echte Lampen dem Effekt folgen. Nie gespeichert.
+    pub lamps_on: bool,
     /// Effektzeit; läuft mit dem Tempo, damit Tempowechsel nicht springen.
     pub phase: f32,
     /// Echte Sekunden seit dem Start.
@@ -65,6 +72,7 @@ impl Scene {
             speed: 1.0,
             brightness: 1.0,
             power: true,
+            lamps_on: false,
             phase: 0.0,
             clock: 0.0,
         };
@@ -104,6 +112,55 @@ impl Scene {
             placement: Placement::new([x, height, z], 0.0),
             added: true,
         })
+    }
+
+    /// Eine Lampe aus Home Assistant in den Raum stellen. Ein gleichnamiges, noch
+    /// nicht verbundenes Gerät wird verbunden und behält seinen Platz.
+    pub fn add_lamp(&mut self, light: &Light) -> usize {
+        if let Some(i) = self.device_of(&light.entity) {
+            return i;
+        }
+        let link = Link {
+            entity: light.entity.clone(),
+            pace: Pace::for_platform(&light.platform),
+        };
+        let wanted = light.name.trim().to_lowercase();
+        let same = self
+            .devices
+            .iter()
+            .position(|d| d.lamp.is_none() && d.info.name.to_lowercase() == wanted);
+        let i = same.unwrap_or_else(|| {
+            let has = |words: &[&str]| words.iter().any(|w| wanted.contains(w));
+            let kind = if has(&["decke", "ceiling"]) {
+                Kind::Ceiling
+            } else if has(&["strip", "streifen", "tv", "klavier", "ambi"]) {
+                Kind::Strip
+            } else {
+                Kind::Bulb
+            };
+            let i = self.new_device(kind);
+            let name = self.free_name(light.name.trim());
+            self.devices[i].info.name.clone_from(&name);
+            self.removed.remove(&name);
+            // Neue nebeneinander, damit sie sich nicht verdecken.
+            let step = (self.devices.iter().filter(|d| d.lamp.is_some()).count() % 7) as f32;
+            let room = self.room.clone();
+            self.devices[i]
+                .placement
+                .move_by([step * 0.3 - 0.9, 0.0, 0.0], &room);
+            self.devices[i].info.placement = self.devices[i].placement;
+            i
+        });
+        self.devices[i].lamp = Some(link);
+        self.advance(0.0);
+        i
+    }
+
+    /// Das Gerät im Raum, das mit dieser Lampe verbunden ist.
+    pub fn device_of(&self, entity: &str) -> Option<usize> {
+        self.devices
+            .iter()
+            .position(|d| d.lamp.as_ref().is_some_and(|l| l.entity == entity))
     }
 
     /// `base`, oder mit der nächsten freien Nummer dahinter.
@@ -157,6 +214,12 @@ impl Scene {
         if let Some(d) = self.devices.get_mut(device) {
             d.identify_until = self.clock + IDENTIFY_SECONDS;
         }
+    }
+
+    /// Seit wie vielen Sekunden das Gerät zum Wiederfinden blinkt.
+    pub fn identifying(&self, device: usize) -> Option<f32> {
+        let until = self.devices.get(device)?.identify_until;
+        (self.clock < until).then_some(IDENTIFY_SECONDS - (until - self.clock))
     }
 
     /// Zeit um `dt` Sekunden weiterstellen und ein neues Bild berechnen.
@@ -251,6 +314,26 @@ mod tests {
         assert!(s.frame[2].iter().all(|&c| c == Rgb(255, 255, 255)));
         s.advance(IDENTIFY_SECONDS);
         assert!(s.frame[2].iter().all(|&c| c == Rgb::default()));
+    }
+
+    #[test]
+    fn lamps_link_to_namesakes_or_become_new_devices() {
+        let mut s = scene();
+        let light = |entity: &str, name: &str| Light {
+            entity: entity.into(),
+            name: name.into(),
+            area: String::new(),
+            platform: "yeelight".into(),
+            color: true,
+            dimmable: true,
+            transition: true,
+        };
+        assert_eq!(s.add_lamp(&light("light.sofa", "sofa light")), 5);
+        assert_eq!(s.devices.len(), 10);
+        let strip = s.add_lamp(&light("light.ambi", "Ambilight"));
+        assert_eq!(s.devices[strip].info.kind, Kind::Strip);
+        assert_eq!(s.add_lamp(&light("light.ambi", "Ambilight")), strip);
+        assert_eq!(s.devices.len(), 11);
     }
 
     #[test]

@@ -1,0 +1,91 @@
+// Verbindung zu Home Assistant und die Liste seiner Lampen.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Label, Button } from "widgets.slint";
+import { LampView } from "types.slint";
+
+export component HaPanel inherits VerticalLayout {
+    // 0 nicht verbunden, 1 verbindet, 2 verbunden, 3 Fehler
+    in property <int> state;
+    in property <string> message;
+    in property <string> saved-url;
+    in property <[LampView]> lamps;
+    callback connect(string, string);
+    callback disconnect();
+    callback reload();
+    callback add(int);
+    spacing: 10px;
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 8px;
+        Label { text: "Home Assistant"; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
+        if root.state == 2: Button { text: "Neu laden"; clicked => { root.reload(); } }
+        if root.state != 0: Button { text: "Trennen"; clicked => { root.disconnect(); } }
+    }
+    if root.message != "": Label {
+        text: root.message;
+        color: root.state == 3 ? Theme.text : Theme.muted;
+        wrap: word-wrap;
+    }
+
+    if root.state != 2: VerticalLayout {
+        vertical-stretch: 1;
+        spacing: 8px;
+        alignment: start;
+        Label { text: "Adresse"; color: Theme.muted; }
+        address := LineEdit {
+            placeholder-text: "homeassistant.local:8123";
+            text: root.saved-url;
+            accessible-label: "Adresse von Home Assistant";
+        }
+        Label { text: "Zugangsschlüssel"; color: Theme.muted; }
+        token := LineEdit {
+            input-type: password;
+            placeholder-text: root.saved-url == "" ? "hier einfügen" : "gespeichert";
+            accessible-label: "Zugangsschlüssel";
+            accepted => { root.connect(address.text, self.text); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: "Verbinden"; clicked => { root.connect(address.text, token.text); } }
+        }
+        Label {
+            text: "Den Schlüssel erzeugst du in Home Assistant: links unten auf deinen Namen, Reiter „Sicherheit“, ganz unten „Langlebige Zugriffstoken“. Er bleibt auf diesem PC.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+
+    if root.state == 2: ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            alignment: start;
+            padding-right: 12px;
+            for lamp[i] in root.lamps: VerticalLayout {
+                if lamp.heading != "": Label {
+                    text: lamp.heading;
+                    color: Theme.muted;
+                    height: 30px;
+                    vertical-alignment: bottom;
+                }
+                HorizontalLayout {
+                    height: 42px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Label { text: lamp.name; overflow: elide; }
+                        if lamp.note != "": Label { text: lamp.note; font-size: 12px; color: Theme.muted; }
+                    }
+                    if lamp.placed: Label { text: "Im Raum"; color: Theme.muted; }
+                    if !lamp.placed: VerticalLayout {
+                        alignment: center;
+                        Button { text: "In den Raum"; clicked => { root.add(i); } }
+                    }
+                }
+            }
+        }
+    }
+}

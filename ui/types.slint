@@ -16,6 +16,18 @@ export struct DeviceView {
     height: float,
     rotation: float,
     size: float,
+    // Zeile unter dem Namen in der Geräteliste.
+    detail: string,
+    // Tempo der verbundenen echten Lampe; leer, wenn nicht verbunden.
+    pace: string,
+}
+
+export struct LampView {
+    name: string,
+    // Bereich; nur beim ersten Eintrag eines Bereichs gefüllt.
+    heading: string,
+    note: string,
+    placed: bool,
 }
 
 export struct FurnitureView {

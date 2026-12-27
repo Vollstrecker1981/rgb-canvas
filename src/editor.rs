@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use glam::Vec3;
 use rgb_canvas::engine::{Device, Scene};
+use rgb_canvas::ha::Light;
 use rgb_canvas::layout::{Furniture, FurnitureKind, Kind, Room};
 
 use crate::view::Camera;
@@ -537,6 +538,21 @@ impl Editor {
         self.snapshot(scene);
         let i = scene.new_device(kind);
         self.select(Some(Selection::Device(i)));
+    }
+
+    pub fn add_lamp(&mut self, scene: &mut Scene, light: &Light) {
+        self.snapshot(scene);
+        scene.add_lamp(light);
+        self.last = None;
+    }
+
+    /// Verbindung zur echten Lampe lösen; das Gerät bleibt im Raum.
+    pub fn unlink(&mut self, scene: &mut Scene, device: usize) {
+        if scene.devices.get(device).is_some_and(|d| d.lamp.is_some()) {
+            self.snapshot(scene);
+            scene.devices[device].lamp = None;
+            self.last = None;
+        }
     }
 
     pub fn delete(&mut self, scene: &mut Scene) {

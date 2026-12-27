@@ -15,6 +15,7 @@ use crate::backend::{Backend, FakeBackend};
 use crate::config::{self, Pairing, Settings};
 use crate::effects::Rgb;
 use crate::engine::Scene;
+use crate::lamps::Pace;
 use crate::openrgb::{self, Before, Client, Controller, Found};
 use crate::remote::Api;
 use crate::service;
@@ -73,6 +74,40 @@ pub fn running(settings: &Path) -> Option<Status> {
 struct Taken {
     before: Option<Before>,
     sent: Vec<Rgb>,
+    at: Instant,
+}
+
+/// Was ein Gerät zeigen soll und wie oft höchstens etwas Neues.
+#[derive(Debug)]
+struct Want {
+    colors: Vec<Rgb>,
+    every: Duration,
+}
+
+fn every(pace: Pace) -> Duration {
+    Duration::from_millis(match pace {
+        // Jedes Bild.
+        Pace::Fast => 0,
+        Pace::Normal => 100,
+        Pace::Slow => 250,
+    })
+}
+
+/// Ob jetzt gesendet werden soll: nur Neues, und erst nach der Pause.
+/// Nach einem neuen Übernehmen (`sent` leer) sofort.
+fn due(taken: &Taken, want: &Want, now: Instant) -> bool {
+    taken.sent != want.colors && (taken.sent.is_empty() || now - taken.at >= want.every)
+}
+
+/// Die eigene Effektzeit sanft an die des Dienstes angleichen. Kleine
+/// Unterschiede kommen von der Laufzeit der Antwort und würden sonst zucken.
+fn steady(own: f32, theirs: f32) -> f32 {
+    let off = theirs - own;
+    if off.abs() > 0.5 {
+        theirs
+    } else {
+        own + off * 0.1
+    }
 }
 
 /// Die Verbindung zu OpenRGB und was wir dort verändert haben.
@@ -100,7 +135,7 @@ impl Link {
 
     /// Verbinden bzw. die Geräteliste erneuern, dann die Farben angleichen.
     /// `wanted` nennt je Gerätekennung die Farben, die es zeigen soll.
-    fn show(&mut self, wanted: &BTreeMap<String, Vec<Rgb>>) {
+    fn show(&mut self, wanted: &BTreeMap<String, Want>) {
         if self.client.is_none() {
             if Instant::now() < self.retry {
                 return;
@@ -116,7 +151,7 @@ impl Link {
         }
     }
 
-    fn try_show(&mut self, wanted: &BTreeMap<String, Vec<Rgb>>) -> std::io::Result<()> {
+    fn try_show(&mut self, wanted: &BTreeMap<String, Want>) -> std::io::Result<()> {
         let fresh = match &mut self.client {
             Some(client) => client.changed()?,
             None => {
@@ -133,7 +168,7 @@ impl Link {
         for (index, controller) in self.controllers.iter().enumerate() {
             let index = index as u32;
             let id = &controller.found.id;
-            let Some(colors) = wanted.get(id) else {
+            let Some(want) = wanted.get(id) else {
                 if let Some(Taken {
                     before: Some(before),
                     ..
@@ -146,15 +181,18 @@ impl Link {
             let taken = self.taken.entry(id.clone()).or_insert_with(|| Taken {
                 before: controller.before.clone(),
                 sent: Vec::new(),
+                at: Instant::now(),
             });
-            if &taken.sent == colors {
+            let now = Instant::now();
+            if !due(taken, want, now) {
                 continue;
             }
             if taken.sent.is_empty() {
                 client.take_over(index)?;
             }
-            client.set_colors(index, colors)?;
-            taken.sent = colors.clone();
+            client.set_colors(index, &want.colors)?;
+            taken.sent = want.colors.clone();
+            taken.at = now;
         }
         Ok(())
     }
@@ -165,7 +203,7 @@ impl Link {
 }
 
 /// Die Farben für alle verbundenen Geräte; leer, solange nicht gesteuert wird.
-fn wanted(scene: &Scene) -> BTreeMap<String, Vec<Rgb>> {
+fn wanted(scene: &Scene) -> BTreeMap<String, Want> {
     if !scene.lamps_on {
         return BTreeMap::new();
     }
@@ -173,7 +211,13 @@ fn wanted(scene: &Scene) -> BTreeMap<String, Vec<Rgb>> {
         .devices
         .iter()
         .zip(&scene.frame)
-        .filter_map(|(d, colors)| Some((d.pc.as_ref()?.id.clone(), colors.clone())))
+        .filter_map(|(d, colors)| {
+            let want = Want {
+                colors: colors.clone(),
+                every: every(d.pc_pace()),
+            };
+            Some((d.pc.as_ref()?.id.clone(), want))
+        })
         .collect()
 }
 
@@ -239,7 +283,10 @@ fn follow(settings: PathBuf, scene: Arc<Mutex<Scene>>, paired: Arc<AtomicBool>) 
         let pairing = config::load_private::<Pairing>(&config::pairing_path(&settings));
         paired.store(pairing.is_some(), Ordering::SeqCst);
         if let Some(report) = pairing.and_then(|p| Api::new(p).report().ok()) {
-            report.show_in(&mut scene.lock().expect("Scene-Lock"));
+            let mut scene = scene.lock().expect("Scene-Lock");
+            let own = scene.phase;
+            report.show_in(&mut scene);
+            scene.phase = steady(own, scene.phase);
         }
         std::thread::sleep(LOOK);
     });
@@ -301,4 +348,35 @@ pub fn run(settings: &Path) -> std::io::Result<()> {
     link.retry = Instant::now();
     link.show(&BTreeMap::new());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slow_devices_wait_but_start_at_once() {
+        let start = Instant::now();
+        let want = Want {
+            colors: vec![Rgb(1, 2, 3)],
+            every: every(Pace::Normal),
+        };
+        let mut taken = Taken {
+            before: None,
+            sent: Vec::new(),
+            at: start,
+        };
+        assert!(due(&taken, &want, start));
+        taken.sent = vec![Rgb(9, 9, 9)];
+        assert!(!due(&taken, &want, start + Duration::from_millis(60)));
+        assert!(due(&taken, &want, start + Duration::from_millis(100)));
+        taken.sent = want.colors.clone();
+        assert!(!due(&taken, &want, start + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn small_time_differences_are_eased_large_ones_jump() {
+        assert!((steady(10.0, 10.1) - 10.01).abs() < 1e-4);
+        assert_eq!(steady(10.0, 30.0), 30.0);
+    }
 }

@@ -171,7 +171,12 @@ impl Ui {
                 rotation: p.yaw,
                 size: p.scale,
                 detail: detail(device, scene.led_count(i), &status).into(),
-                pace: device.lamp.as_ref().map_or("", |l| l.pace.name()).into(),
+                pace: match (&device.lamp, &device.pc) {
+                    (Some(link), _) => link.pace.name(),
+                    (None, Some(_)) => device.pc_pace().name(),
+                    (None, None) => "",
+                }
+                .into(),
             };
             match self.devices.row_data(i) {
                 Some(old) if old != view => self.devices.set_row_data(i, view),
@@ -793,12 +798,13 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_cycle_pace, |ui, app, scene, i| {
-        if let Some(link) = scene
-            .devices
-            .get_mut(i as usize)
-            .and_then(|d| d.lamp.as_mut())
-        {
-            link.pace = link.pace.next();
+        if let Some(device) = scene.devices.get_mut(i as usize) {
+            let pc_next = device.pc_pace().next();
+            match &mut device.lamp {
+                Some(link) => link.pace = link.pace.next(),
+                None if device.pc.is_some() => device.pc_pace = Some(pc_next),
+                None => {}
+            }
         }
     });
     on!(on_unlink, |ui, app, scene, i| {

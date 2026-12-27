@@ -21,6 +21,8 @@ pub struct Device {
     pub lamp: Option<Link>,
     /// Verbundenes Gerät am PC (über OpenRGB).
     pub pc: Option<Found>,
+    /// Wie oft das Gerät am PC neue Farben bekommt; ohne Angabe je nach Art.
+    pub pc_pace: Option<Pace>,
     pub placement: Placement,
     pub enabled: bool,
     local: Vec<Vec3>,
@@ -35,9 +37,18 @@ impl Device {
             info,
             lamp: None,
             pc: None,
+            pc_pace: None,
             enabled: true,
             identify_until: 0.0,
         }
+    }
+
+    /// Mäuse vertragen schnelle Folgen schlecht und flackern dann.
+    pub fn pc_pace(&self) -> Pace {
+        self.pc_pace.unwrap_or(match self.info.kind {
+            Kind::Mouse => Pace::Normal,
+            _ => Pace::Fast,
+        })
     }
 
     /// Mit einem Gerät am PC verbinden: seine LED-Zahl und Lage gelten dann.
@@ -358,11 +369,15 @@ mod tests {
         let count = scene.devices.len();
         assert_eq!(scene.add_pc(&found), 0);
         assert_eq!(scene.add_pc(&found), 0);
+        assert_eq!(scene.devices[0].pc_pace(), Pace::Fast);
+        assert_eq!(scene.devices[1].pc_pace(), Pace::Normal);
+        scene.devices[0].pc_pace = Some(Pace::Slow);
         assert_eq!((scene.devices.len(), scene.led_count(0)), (count, 3));
         let saved = crate::config::Settings::capture(&scene, None);
         let mut again = Scene::new(FakeBackend.devices());
         saved.apply(&mut again);
         assert_eq!(again.pc_device_of("Board SN1"), Some(0));
+        assert_eq!(again.devices[0].pc_pace(), Pace::Slow);
         assert_eq!(
             again.led_positions(0).collect::<Vec<_>>(),
             scene.led_positions(0).collect::<Vec<_>>()

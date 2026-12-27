@@ -563,6 +563,7 @@ impl Editor {
             self.snapshot(scene);
             scene.devices[device].lamp = None;
             scene.devices[device].pc = None;
+            scene.devices[device].pc_pace = None;
             self.last = None;
         }
     }

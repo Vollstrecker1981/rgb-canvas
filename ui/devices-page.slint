@@ -66,7 +66,7 @@ export component DevicesPage inherits VerticalLayout {
                                 alignment: center;
                                 Button { text: device.pace; min-width: 74px; clicked => { root.cycle-pace(i); } }
                             }
-                            if device.pace != "" || device.at-pc: VerticalLayout {
+                            if device.pace != "": VerticalLayout {
                                 alignment: center;
                                 Button { text: "Lösen"; clicked => { root.unlink(i); } }
                             }
@@ -88,7 +88,7 @@ export component DevicesPage inherits VerticalLayout {
                 }
             }
             Label {
-                text: "„Finden“ lässt das Gerät zwei Sekunden aufleuchten. „schnell“, „normal“, „träge“: wie oft eine echte Lampe neue Farben bekommt.";
+                text: "„Finden“ lässt das Gerät zwei Sekunden aufleuchten. „schnell“, „normal“, „träge“: wie oft ein echtes Gerät neue Farben bekommt.";
                 color: Theme.muted;
                 font-size: 13px;
                 wrap: word-wrap;

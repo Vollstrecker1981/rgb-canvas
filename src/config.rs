@@ -10,7 +10,7 @@ use crate::backend::DeviceInfo;
 use crate::control::Command;
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
-use crate::lamps::Link;
+use crate::lamps::{Link, Pace};
 use crate::layout::{Furniture, Kind, Placement, Room};
 use crate::openrgb::Found;
 
@@ -27,6 +27,8 @@ pub struct DeviceSettings {
     pub lamp: Option<Link>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pc: Option<Found>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc_pace: Option<Pace>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +70,7 @@ impl Settings {
                         .then(|| (device.info.kind, scene.led_count_of(device))),
                     lamp: device.lamp.clone(),
                     pc: device.pc.clone(),
+                    pc_pace: device.pc_pace,
                 },
             );
         }
@@ -130,6 +133,7 @@ impl Settings {
             if let Some(found) = &saved.pc {
                 device.connect_pc(found);
             }
+            device.pc_pace = saved.pc_pace;
         }
         scene.advance(0.0);
     }
@@ -365,6 +369,7 @@ mod tests {
             added: None,
             lamp: None,
             pc: None,
+            pc_pace: None,
         };
         saved
             .devices

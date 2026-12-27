@@ -17,6 +17,9 @@ pub struct DeviceState {
     /// Mit einer echten Lampe verbunden.
     pub lamp: bool,
     pub on: bool,
+    /// Blinkt gerade zum Wiederfinden.
+    #[serde(default)]
+    pub blink: bool,
 }
 
 /// Was der Dienst an Webseite und App meldet.
@@ -60,10 +63,12 @@ impl Report {
             devices: scene
                 .devices
                 .iter()
-                .map(|d| DeviceState {
+                .enumerate()
+                .map(|(i, d)| DeviceState {
                     name: d.info.name.clone(),
                     lamp: d.lamp.is_some(),
                     on: d.enabled,
+                    blink: scene.identifying(i).is_some(),
                 })
                 .collect(),
         }
@@ -81,8 +86,12 @@ impl Report {
         scene.lamps_on = self.lamps_on;
         scene.phase = self.phase;
         for state in &self.devices {
-            if let Some(d) = scene.devices.iter_mut().find(|d| d.info.name == state.name) {
-                d.enabled = state.on;
+            let Some(i) = scene.devices.iter().position(|d| d.info.name == state.name) else {
+                continue;
+            };
+            scene.devices[i].enabled = state.on;
+            if state.blink && scene.identifying(i).is_none() {
+                scene.identify(i);
             }
         }
     }

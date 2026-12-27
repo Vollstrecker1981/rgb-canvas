@@ -1,7 +1,8 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Button, Toggle } from "widgets.slint";
-import { DeviceView, LampView } from "types.slint";
+import { DeviceView, LampView, PcView } from "types.slint";
+import { PcPanel } from "pc-panel.slint";
 import { HaPanel } from "ha-panel.slint";
 import { ServicePanel } from "service-panel.slint";
 
@@ -11,6 +12,13 @@ export component DevicesPage inherits VerticalLayout {
     in property <string> version;
     callback identify(int);
     property <bool> about;
+    property <bool> show-pc;
+    in property <bool> pc-enabled;
+    in property <bool> pc-stopped;
+    in property <string> pc-message;
+    in property <[PcView]> pc-found;
+    callback set-pc(bool);
+    callback add-pc(int);
 
     padding: 20px;
 
@@ -58,7 +66,7 @@ export component DevicesPage inherits VerticalLayout {
                                 alignment: center;
                                 Button { text: device.pace; min-width: 74px; clicked => { root.cycle-pace(i); } }
                             }
-                            if device.pace != "": VerticalLayout {
+                            if device.pace != "" || device.at-pc: VerticalLayout {
                                 alignment: center;
                                 Button { text: "Lösen"; clicked => { root.unlink(i); } }
                             }
@@ -90,7 +98,22 @@ export component DevicesPage inherits VerticalLayout {
         VerticalLayout {
             width: 340px;
             spacing: 10px;
-            HaPanel {
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Button { text: "Lampen"; current: !root.show-pc; clicked => { root.show-pc = false; } }
+                Button { text: "Am PC"; current: root.show-pc; clicked => { root.show-pc = true; } }
+            }
+            if root.show-pc: PcPanel {
+                vertical-stretch: 1;
+                enabled: root.pc-enabled;
+                stopped: root.pc-stopped;
+                message: root.pc-message;
+                found: root.pc-found;
+                set-enabled(on) => { root.set-pc(on); }
+                add(i) => { root.add-pc(i); }
+            }
+            if !root.show-pc: HaPanel {
                 vertical-stretch: 1;
                 state: root.ha-state;
                 message: root.ha-message;

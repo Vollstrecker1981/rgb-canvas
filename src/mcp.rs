@@ -330,6 +330,7 @@ mod tests {
                     name: "Maus".into(),
                     lamp: false,
                     on: true,
+                    blink: false,
                 }],
                 ..Report::default()
             })

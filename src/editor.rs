@@ -6,6 +6,7 @@ use glam::Vec3;
 use rgb_canvas::engine::{Device, Scene};
 use rgb_canvas::ha::Light;
 use rgb_canvas::layout::{Furniture, FurnitureKind, Kind, Room};
+use rgb_canvas::openrgb::Found;
 
 use crate::view::Camera;
 
@@ -546,11 +547,22 @@ impl Editor {
         self.last = None;
     }
 
-    /// Verbindung zur echten Lampe lösen; das Gerät bleibt im Raum.
+    pub fn add_pc(&mut self, scene: &mut Scene, found: &Found) {
+        self.snapshot(scene);
+        scene.add_pc(found);
+        self.last = None;
+    }
+
+    /// Verbindung zur echten Lampe oder zum PC lösen; das Gerät bleibt im Raum.
     pub fn unlink(&mut self, scene: &mut Scene, device: usize) {
-        if scene.devices.get(device).is_some_and(|d| d.lamp.is_some()) {
+        if scene
+            .devices
+            .get(device)
+            .is_some_and(|d| d.lamp.is_some() || d.pc.is_some())
+        {
             self.snapshot(scene);
             scene.devices[device].lamp = None;
+            scene.devices[device].pc = None;
             self.last = None;
         }
     }

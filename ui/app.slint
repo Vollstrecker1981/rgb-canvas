@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Toggle, Slider, Button } from "widgets.slint";
-import { EffectCard, DeviceView, FurnitureView, PlanMark, LampView } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView, PlanMark, LampView, PcView } from "types.slint";
 import { RoomPage } from "room-page.slint";
 import { DevicesPage } from "devices-page.slint";
 import "fonts/Barlow-Regular.ttf";
@@ -49,6 +49,13 @@ export component AppWindow inherits Window {
     callback pair(string, string);
     callback unpair();
     in property <string> claude-message;
+    in property <bool> has-pc;
+    in property <bool> pc-enabled;
+    in property <bool> pc-stopped;
+    in property <string> pc-message;
+    in property <[PcView]> pc-found;
+    callback set-pc(bool);
+    callback add-pc(int);
     callback setup-claude();
     in property <string> version;
     out property <length> view-width;
@@ -146,11 +153,11 @@ export component AppWindow inherits Window {
                     }
                 }
                 Label { text: round(root.brightness * 100) + " %"; width: 44px; }
-                if root.ha-state == 2 || root.lamps-on || root.service-state != 0: Label { text: "Lampen steuern"; }
-                if root.ha-state == 2 || root.lamps-on || root.service-state != 0: VerticalLayout {
+                if root.ha-state == 2 || root.lamps-on || root.service-state != 0 || root.has-pc: Label { text: "Licht steuern"; }
+                if root.ha-state == 2 || root.lamps-on || root.service-state != 0 || root.has-pc: VerticalLayout {
                     alignment: center;
                     Toggle {
-                        label: "Echte Lampen steuern";
+                        label: "Echte Lampen und PC-Geräte steuern";
                         checked: root.lamps-on;
                         toggled(on) => { root.set-lamps(on); }
                     }
@@ -247,6 +254,12 @@ export component AppWindow inherits Window {
             unpair => { root.unpair(); }
             claude-message: root.claude-message;
             setup-claude => { root.setup-claude(); }
+            pc-enabled: root.pc-enabled;
+            pc-stopped: root.pc-stopped;
+            pc-message: root.pc-message;
+            pc-found: root.pc-found;
+            set-pc(on) => { root.set-pc(on); }
+            add-pc(i) => { root.add-pc(i); }
             set-enabled(i, on) => { root.enable-device(i, on); }
             identify(i) => { root.identify-device(i); }
         }

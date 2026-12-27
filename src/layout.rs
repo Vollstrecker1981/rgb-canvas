@@ -235,6 +235,21 @@ impl Kind {
         }
     }
 
+    /// Positionen nach einem gemessenen Raster (-0.5..0.5 quer und längs).
+    pub fn shaped_positions(self, shape: &[[f32; 2]]) -> Vec<Vec3> {
+        let [w, h, d] = self.size();
+        shape
+            .iter()
+            .map(|&[x, z]| {
+                [
+                    x.clamp(-0.5, 0.5) * w * 0.94,
+                    h / 2.0,
+                    z.clamp(-0.5, 0.5) * d * 0.88,
+                ]
+            })
+            .collect()
+    }
+
     /// LED-Positionen relativ zur Gerätemitte, bei Größenfaktor 1.
     pub fn led_positions(self, leds: usize) -> Vec<Vec3> {
         let [w, h, d] = self.size();

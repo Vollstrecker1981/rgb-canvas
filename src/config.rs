@@ -12,6 +12,7 @@ use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
 use crate::lamps::Link;
 use crate::layout::{Furniture, Kind, Placement, Room};
+use crate::openrgb::Found;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceSettings {
@@ -24,6 +25,8 @@ pub struct DeviceSettings {
     pub added: Option<(Kind, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lamp: Option<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pc: Option<Found>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,6 +67,7 @@ impl Settings {
                         .added
                         .then(|| (device.info.kind, scene.led_count_of(device))),
                     lamp: device.lamp.clone(),
+                    pc: device.pc.clone(),
                 },
             );
         }
@@ -123,6 +127,9 @@ impl Settings {
             device.placement = placement;
             device.enabled = saved.enabled;
             device.lamp = saved.lamp.clone();
+            if let Some(found) = &saved.pc {
+                device.connect_pc(found);
+            }
         }
         scene.advance(0.0);
     }
@@ -357,6 +364,7 @@ mod tests {
             enabled: true,
             added: None,
             lamp: None,
+            pc: None,
         };
         saved
             .devices

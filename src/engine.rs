@@ -9,6 +9,7 @@ use crate::effects::{Effect, Rgb};
 use crate::ha::Light;
 use crate::lamps::{Link, Pace};
 use crate::layout::{self, Furniture, Kind, Placement, Room, Vec3};
+use crate::openrgb::Found;
 
 const FRAME: Duration = Duration::from_millis(33);
 const IDENTIFY_SECONDS: f32 = 2.0;
@@ -18,6 +19,8 @@ pub struct Device {
     pub info: DeviceInfo,
     /// Verbundene Lampe in Home Assistant.
     pub lamp: Option<Link>,
+    /// Verbundenes Gerät am PC (über OpenRGB).
+    pub pc: Option<Found>,
     pub placement: Placement,
     pub enabled: bool,
     local: Vec<Vec3>,
@@ -31,9 +34,26 @@ impl Device {
             placement: info.placement,
             info,
             lamp: None,
+            pc: None,
             enabled: true,
             identify_until: 0.0,
         }
+    }
+
+    /// Mit einem Gerät am PC verbinden: seine LED-Zahl und Lage gelten dann.
+    pub fn connect_pc(&mut self, found: &Found) {
+        let mut found = found.clone();
+        found.leds = found.leds.clamp(1, 1000);
+        if found.shape.len() != found.leds {
+            found.shape.clear();
+        }
+        self.info.leds = found.leds;
+        self.local = if found.shape.is_empty() {
+            self.info.kind.led_positions(found.leds)
+        } else {
+            self.info.kind.shaped_positions(&found.shape)
+        };
+        self.pc = Some(found);
     }
 }
 
@@ -118,6 +138,39 @@ impl Scene {
             placement: Placement::new([x, height, z], 0.0),
             added: true,
         })
+    }
+
+    pub fn pc_device_of(&self, id: &str) -> Option<usize> {
+        self.devices
+            .iter()
+            .position(|d| d.pc.as_ref().is_some_and(|p| p.id == id))
+    }
+
+    /// Ein Gerät vom PC in den Raum stellen. Ein gleichnamiges oder, bei Tastatur,
+    /// Maus, Lüfter und RAM, gleichartiges Vorschaugerät wird dabei zum echten.
+    pub fn add_pc(&mut self, found: &Found) -> usize {
+        if let Some(i) = self.pc_device_of(&found.id) {
+            return i;
+        }
+        let free = |d: &Device| d.pc.is_none() && d.lamp.is_none() && d.info.kind == found.kind;
+        let own_kind = matches!(
+            found.kind,
+            Kind::Keyboard | Kind::Mouse | Kind::Fan | Kind::Ram
+        );
+        let existing = self
+            .devices
+            .iter()
+            .position(|d| free(d) && d.info.name == found.name)
+            .or_else(|| self.devices.iter().position(free).filter(|_| own_kind));
+        let i = existing.unwrap_or_else(|| {
+            let i = self.new_device(found.kind);
+            let name = self.free_name(&found.name);
+            self.rename_device(i, &name);
+            i
+        });
+        self.devices[i].connect_pc(found);
+        self.advance(0.0);
+        i
     }
 
     /// Eine Lampe aus Home Assistant in den Raum stellen. Ein gleichnamiges, noch
@@ -290,6 +343,39 @@ mod tests {
 
     fn scene() -> Scene {
         Scene::new(FakeBackend.devices())
+    }
+
+    #[test]
+    fn a_pc_keyboard_replaces_the_preview_one_and_survives_saving() {
+        let found = Found {
+            id: "Board SN1".into(),
+            name: "Board".into(),
+            kind: Kind::Keyboard,
+            leds: 3,
+            shape: vec![[-0.5, -0.5], [0.0, 0.0], [0.5, 0.5]],
+        };
+        let mut scene = Scene::new(FakeBackend.devices());
+        let count = scene.devices.len();
+        assert_eq!(scene.add_pc(&found), 0);
+        assert_eq!(scene.add_pc(&found), 0);
+        assert_eq!((scene.devices.len(), scene.led_count(0)), (count, 3));
+        let saved = crate::config::Settings::capture(&scene, None);
+        let mut again = Scene::new(FakeBackend.devices());
+        saved.apply(&mut again);
+        assert_eq!(again.pc_device_of("Board SN1"), Some(0));
+        assert_eq!(
+            again.led_positions(0).collect::<Vec<_>>(),
+            scene.led_positions(0).collect::<Vec<_>>()
+        );
+        let strip = Found {
+            id: "Leiste".into(),
+            name: "Leiste".into(),
+            kind: Kind::Strip,
+            leds: 8,
+            shape: Vec::new(),
+        };
+        // Die Vorschau-Streifen stehen für Lampen im Zimmer und bleiben.
+        assert_eq!(scene.add_pc(&strip), count);
     }
 
     #[test]

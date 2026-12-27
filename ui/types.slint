@@ -9,6 +9,8 @@ export struct DeviceView {
     name: string,
     led-count: int,
     enabled: bool,
+    // Mit einem Gerät am PC verbunden.
+    at-pc: bool,
     // Ort der Beschriftung als Anteil der Ansicht (0..1).
     label-x: float,
     label-y: float,
@@ -26,6 +28,12 @@ export struct LampView {
     name: string,
     // Bereich; nur beim ersten Eintrag eines Bereichs gefüllt.
     heading: string,
+    note: string,
+    placed: bool,
+}
+
+export struct PcView {
+    name: string,
     note: string,
     placed: bool,
 }

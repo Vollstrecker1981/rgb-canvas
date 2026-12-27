@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use editor::{Editor, PlanView, Selection};
+use rgb_canvas::autostart;
 use rgb_canvas::backend::FakeBackend;
 use rgb_canvas::claude_setup;
 use rgb_canvas::config::{self, Settings};
@@ -18,6 +19,7 @@ use rgb_canvas::effects::{Effect, Rgb, PALETTE};
 use rgb_canvas::engine::{self, Scene};
 use rgb_canvas::lamps::{Lamps, State, Status};
 use rgb_canvas::layout::{FurnitureKind, Kind, Placement};
+use rgb_canvas::pc;
 use rgb_canvas::remote::{self, Remote};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{
@@ -31,7 +33,10 @@ slint::include_modules!();
 fn detail(device: &engine::Device, leds: usize, status: &Status) -> String {
     let Some(link) = &device.lamp else {
         let unit = if leds == 1 { "LED" } else { "LEDs" };
-        return format!("{leds} {unit}, nur Vorschau");
+        return match &device.pc {
+            Some(found) => format!("Am PC: {}, {leds} {unit}", found.name),
+            None => format!("{leds} {unit}, nur Vorschau"),
+        };
     };
     match status.lights.iter().find(|l| l.entity == link.entity) {
         Some(light) => format!("Home Assistant: {}", light.name),
@@ -79,6 +84,11 @@ struct Ui {
     lamps: RefCell<Lamps>,
     lamp_list: Rc<VecModel<LampView>>,
     remote: RefCell<Remote>,
+    /// Die Einstellungsdatei; daneben liegen die Dateien des Hintergrunddienstes.
+    settings: Option<std::path::PathBuf>,
+    /// Was der Hintergrunddienst am PC gefunden hat.
+    pc_found: RefCell<Vec<rgb_canvas::openrgb::Found>>,
+    pc_list: Rc<VecModel<PcView>>,
 }
 
 /// Schreibt die Einstellungen, sobald sie sich geändert haben.
@@ -153,6 +163,7 @@ impl Ui {
                 name: device.info.name.as_str().into(),
                 led_count: scene.led_count(i) as i32,
                 enabled: device.enabled,
+                at_pc: device.pc.is_some(),
                 label_x,
                 label_y,
                 visible,
@@ -230,7 +241,10 @@ impl Ui {
         app.set_ha_state(state);
         app.set_ha_message(message.into());
         app.set_lamps_on(scene.lamps_on);
+        let at_pc = scene.devices.iter().filter(|d| d.pc.is_some()).count();
+        app.set_has_pc(at_pc > 0);
         let note = match (scene.lamps_on, linked) {
+            (true, 0) if at_pc > 0 => "Steuert die PC-Geräte".into(),
             (true, _) if state != 2 => "Keine Verbindung zu Home Assistant".into(),
             (true, 1) => "Steuert 1 Lampe".into(),
             (true, n) => format!("Steuert {n} Lampen"),
@@ -269,6 +283,69 @@ impl Ui {
                 Some(_) => {}
                 None => self.lamp_list.push(view),
             }
+        }
+    }
+
+    /// Schalter und Wünsche an den Hintergrunddienst weitergeben.
+    fn tell_pc(&self, change: impl FnOnce(&mut pc::Control)) {
+        let Some(path) = self.settings.as_deref().map(pc::control_path) else {
+            return;
+        };
+        let mut control: pc::Control = config::load_private(&path).unwrap_or_default();
+        change(&mut control);
+        if let Err(error) = config::save_private(&path, &control) {
+            eprintln!("PC-Schalter nicht gespeichert: {error}");
+        }
+    }
+
+    /// Stand des Hintergrunddienstes und die gefundenen Geräte.
+    fn show_pc(&self, app: &AppWindow) {
+        let Some(path) = self.settings.as_deref() else {
+            return;
+        };
+        let folder = path.parent().and_then(std::path::Path::parent);
+        let enabled = folder.is_some_and(autostart::enabled);
+        let running = pc::running(path);
+        let stopped = enabled && running.is_none();
+        let status = running.unwrap_or_default();
+        app.set_pc_enabled(enabled);
+        app.set_pc_stopped(stopped);
+        let message = if !enabled {
+            "Tastatur, Maus, Lüfter und RAM folgen dem Effekt, auch wenn dieses Fenster zu ist. \
+             Dafür läuft OpenRGB im Hintergrund."
+                .into()
+        } else if stopped {
+            "Der Hintergrunddienst läuft gerade nicht.".into()
+        } else if !status.connected && !status.message.is_empty() {
+            status.message.clone()
+        } else if !status.connected {
+            "Verbindet mit OpenRGB …".into()
+        } else if status.found.is_empty() {
+            "OpenRGB findet keine Geräte.".into()
+        } else {
+            "Läuft im Hintergrund.".into()
+        };
+        app.set_pc_message(message.into());
+        let scene = self.scene.lock().expect("Scene-Lock");
+        let views: Vec<PcView> = status
+            .found
+            .iter()
+            .map(|found| PcView {
+                name: found.name.as_str().into(),
+                note: format!(
+                    "{}, {} {}",
+                    found.kind.name(),
+                    found.leds,
+                    if found.leds == 1 { "LED" } else { "LEDs" }
+                )
+                .into(),
+                placed: scene.pc_device_of(&found.id).is_some(),
+            })
+            .collect();
+        *self.pc_found.borrow_mut() = status.found;
+        // Nur bei Änderungen, damit Knöpfe nicht unter der Maus neu entstehen.
+        if views != self.pc_list.iter().collect::<Vec<_>>() {
+            self.pc_list.set_vec(views);
         }
     }
 
@@ -407,6 +484,13 @@ impl Ui {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Beim Anmelden gestartet: ohne Fenster, steuert die PC-Geräte.
+    if std::env::args().nth(1).as_deref() == Some("pc") {
+        let Some(path) = config::default_path() else {
+            return Err(slint::PlatformError::Other("HOME fehlt.".into()));
+        };
+        return rgb_canvas::pc::run(&path).map_err(|e| slint::PlatformError::Other(e.to_string()));
+    }
     // Von Claude gestartet: ohne Fenster, nur Ein- und Ausgabe.
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         let Some(path) = config::default_path().map(|p| config::pairing_path(&p)) else {
@@ -482,7 +566,22 @@ fn main() -> Result<(), slint::PlatformError> {
         lamps: RefCell::new(lamps),
         lamp_list: Rc::new(VecModel::default()),
         remote: RefCell::new(remote),
+        settings: config::default_path(),
+        pc_found: RefCell::default(),
+        pc_list: Rc::new(VecModel::default()),
     });
+    if let Some(path) = &ui.settings {
+        autostart::update(path);
+        // Ohne Dienst und Lampen zeigt der Schalter, was am PC gerade gilt.
+        let control = config::load_private::<pc::Control>(&pc::control_path(path));
+        let mut scene = ui.scene.lock().expect("Scene-Lock");
+        let only_pc = !scene.remote && scene.devices.iter().all(|d| d.lamp.is_none());
+        if only_pc && pc::running(path).is_some() && control.is_some_and(|c| c.on) {
+            scene.lamps_on = true;
+        }
+    }
+    app.set_pc_found(ui.pc_list.clone().into());
+    ui.show_pc(&app);
 
     // Der gespeicherte Raum kann größer oder kleiner als das Beispiel sein.
     ui.camera.set(view::Camera::framing(
@@ -681,10 +780,16 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_set_lamps, |ui, app, scene, on| {
         ui.change(&mut scene, Command::SetLampControl(on));
+        ui.tell_pc(|c| c.on = on);
     });
     on!(on_add_lamp, |ui, app, scene, i| {
         if let Some(light) = ui.lamps.borrow().status().lights.get(i as usize) {
             ui.editor.borrow_mut().add_lamp(&mut scene, light);
+        }
+    });
+    on!(on_add_pc, |ui, app, scene, i| {
+        if let Some(found) = ui.pc_found.borrow().get(i as usize) {
+            ui.editor.borrow_mut().add_pc(&mut scene, found);
         }
     });
     on!(on_cycle_pace, |ui, app, scene, i| {
@@ -753,6 +858,36 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let weak = app.as_weak();
+    let settings = config::default_path();
+    app.on_set_pc(move |on| {
+        let Some(app) = weak.upgrade() else { return };
+        let Some(path) = settings.clone() else { return };
+        app.set_pc_message(
+            if on {
+                "Richtet ein …"
+            } else {
+                "Schaltet ab …"
+            }
+            .into(),
+        );
+        let weak = weak.clone();
+        // Starten und Beenden dauern; das Fenster soll weiterlaufen.
+        std::thread::spawn(move || {
+            let Some(folder) = path.parent().and_then(std::path::Path::parent) else {
+                return;
+            };
+            let problem = if on {
+                autostart::enable(folder, &path).err()
+            } else {
+                autostart::disable(folder, &path);
+                None
+            };
+            if let Some(problem) = problem {
+                let _ = weak.upgrade_in_event_loop(move |app| app.set_pc_message(problem.into()));
+            }
+        });
+    });
+    let weak = app.as_weak();
     app.on_setup_claude(move || {
         let Some(app) = weak.upgrade() else { return };
         app.set_claude_message("Trägt ein …".into());
@@ -788,6 +923,12 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_identify_device, |ui, app, scene, i| {
         scene.apply(Command::Identify(i as usize));
+        if let Some(device) = scene.devices.get(i as usize).filter(|d| d.pc.is_some()) {
+            ui.tell_pc(|c| {
+                c.blink = device.info.name.clone();
+                c.blink_count += 1;
+            });
+        }
         if let Some(device) = scene.devices.get(i as usize).filter(|_| scene.remote) {
             ui.remote.borrow().identify(&device.info.name);
         }
@@ -795,11 +936,18 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let save_timer = slint::Timer::default();
     let (autosave_now, scene_to_save) = (autosave.clone(), ui.scene.clone());
+    let (pc_ui, pc_app) = (ui.clone(), app.as_weak());
+    // Nach einer Fehlermeldung beim Einrichten diese erst stehen lassen.
+    let mut ticks = 0u32;
     save_timer.start(
         slint::TimerMode::Repeated,
         Duration::from_secs(1),
         move || {
             autosave_now.run(&scene_to_save);
+            ticks += 1;
+            if let Some(app) = pc_app.upgrade().filter(|_| ticks.is_multiple_of(2)) {
+                pc_ui.show_pc(&app);
+            }
         },
     );
     let last_scene = ui.scene.clone();

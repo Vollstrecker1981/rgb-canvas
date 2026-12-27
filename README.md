@@ -5,11 +5,11 @@ RGB-Beleuchtung unter Linux mit einer modernen Oberfläche. Die Hardware soll
 
 ## Stand
 
-Lampen aus **Home Assistant** folgen den Effekten. PC-Geräte (Tastatur, Maus, Lüfter) sind noch **simuliert**.
+Lampen aus **Home Assistant** und PC-Geräte über **OpenRGB** folgen den Effekten.
 
 - [x] 3D-Raum (Grafikkarte über wgpu), Effekte, Geräteliste, Tastaturbedienung
 - [x] Standorte und Lichteinstellungen werden gespeichert
-- [ ] Anbindung an OpenRGB (lokal und über das Netzwerk)
+- [x] PC-Geräte über OpenRGB (auf demselben PC)
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
 - [x] Dienst ohne PC als Home-Assistant-Add-on
 - [x] Lampen über Home Assistant
@@ -59,6 +59,24 @@ wird der alte Zustand nicht wiederhergestellt.
 
 Das Token steht in `~/.config/rgb-canvas/homeassistant.json`, nur für deinen Benutzer lesbar.
 **Trennen** löscht die Datei. Bei `http://` geht es unverschlüsselt durchs Heimnetz.
+
+**Geräte am PC (Tastatur, Maus, Lüfter, RAM)**
+
+1. OpenRGB installieren:
+
+```bash
+sudo pacman -S openrgb
+```
+
+2. OpenRGB einmal starten und prüfen, welche Geräte erscheinen und sich einfärben lassen. Fehlen
+   RAM oder Mainboard, fehlt meist der Zugriff auf den SMBus (`i2c-dev`, dazu `i2c-piix4` bei AMD
+   oder `i2c-i801` bei Intel). Danach OpenRGB wieder beenden.
+3. In rgb-canvas: **Geräte → Am PC → Im Hintergrund steuern**. Das startet OpenRGB (nur lokal
+   erreichbar) und einen kleinen Dienst von rgb-canvas, jetzt und bei jeder Anmeldung.
+4. Bei jedem Gerät **In den Raum**, dann oben **Licht steuern** einschalten. Beim Ausschalten
+   bekommt jedes Gerät seinen vorherigen Modus zurück, soweit OpenRGB ihn kennt.
+
+Die App-Datei danach nicht verschieben, sonst **Abschalten** und neu einrichten.
 
 **Ohne PC weiterlaufen lassen (Home-Assistant-Add-on)**
 

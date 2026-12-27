@@ -1,6 +1,6 @@
 //! Ein Effekt ist eine Funktion: Ort im Raum und Zeit ergeben eine Farbe.
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
@@ -33,7 +33,7 @@ fn gradient(stops: &[Rgb], t: f32) -> Rgb {
     stops[i].mix(stops[(i + 1) % stops.len()], p.fract())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     Rainbow,
     Aurora,

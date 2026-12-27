@@ -6,6 +6,7 @@ import { DeviceView } from "types.slint";
 export component DevicesPage inherits VerticalLayout {
     in property <[DeviceView]> devices;
     callback set-enabled(int, bool);
+    in property <string> version;
     callback identify(int);
     property <bool> about;
 
@@ -51,6 +52,7 @@ export component DevicesPage inherits VerticalLayout {
             alignment: center;
             AboutSlint { width: 160px; height: 110px; }
         }
+        Label { text: "rgb-canvas, Stand " + root.version; horizontal-alignment: center; }
         Label { text: "Schrift: Barlow (SIL Open Font License)"; horizontal-alignment: center; }
     }
 

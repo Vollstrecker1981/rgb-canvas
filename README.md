@@ -8,12 +8,46 @@ RGB-Beleuchtung unter Linux mit einer modernen Oberfläche. Die Hardware soll
 Entwurf der Oberfläche mit **simulierten Geräten**. Echte Hardware wird noch nicht angesteuert.
 
 - [x] 3D-Raum (Grafikkarte über wgpu), Effekte, Geräteliste, Tastaturbedienung
-- [ ] Standorte speichern
+- [x] Standorte und Lichteinstellungen werden gespeichert
 - [ ] Anbindung an OpenRGB (lokal und über das Netzwerk)
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
 - [ ] Dienst ohne Oberfläche (z. B. auf Proxmox)
 - [ ] MCP-Server und Home Assistant
-- [ ] AppImage zum Herunterladen
+- [x] AppImage zum Herunterladen (Testversion)
+
+## Ausprobieren
+
+1. Auf GitHub angemeldet rechts auf **Releases → Testversion** gehen und
+   `rgb-canvas-x86_64.AppImage` herunterladen.
+2. Ausführbar machen: im Dateimanager unter *Eigenschaften → Berechtigungen → Ausführbar*, oder:
+
+```bash
+chmod +x ~/Downloads/rgb-canvas-x86_64.AppImage
+```
+
+3. Doppelklick auf die Datei, oder:
+
+```bash
+~/Downloads/rgb-canvas-x86_64.AppImage
+```
+
+**Startet nichts?** Starte die Datei im Terminal und lies die Meldung. Kommt
+"Keine nutzbare Grafikkarte", fehlt meist der Vulkan-Treiber (CachyOS/Arch: `vulkan-radeon`,
+`nvidia-utils` oder `vulkan-intel`). Behelfsweise geht es ohne Grafikkarte, aber langsam:
+
+```bash
+SLINT_WGPU_CPU=1 ~/Downloads/rgb-canvas-x86_64.AppImage
+```
+
+**Worauf beim Testen achten**
+
+- Läuft die Bewegung der Farben flüssig, auch beim Drehen des Raums?
+- Lassen sich die Geräte leicht greifen und dorthin ziehen, wo du sie willst?
+- Sind nach einem Neustart alle Standorte noch da?
+- Ist alles ohne Erklärung verständlich?
+
+Die Einstellungen liegen in `~/.config/rgb-canvas/config.json`. Löschen setzt alles zurück.
+Welcher Stand läuft, steht unter *Geräte → Über rgb-canvas*.
 
 ## Für die Entwicklung
 

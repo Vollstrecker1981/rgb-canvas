@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=rgb-canvas
+Comment=RGB-Beleuchtung im Raum gestalten
+Exec=rgb-canvas
+Icon=rgb-canvas
+Categories=Utility;
+Terminal=false

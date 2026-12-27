@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rgb_canvas::backend::FakeBackend;
+use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb};
 use rgb_canvas::engine::{self, Scene};
@@ -63,6 +64,27 @@ struct Ui {
     camera: Cell<view::Camera>,
     selected: Cell<Option<usize>>,
     drag: Cell<Option<Drag>>,
+}
+
+/// Schreibt die Einstellungen, sobald sie sich geändert haben.
+struct Autosave {
+    path: Option<std::path::PathBuf>,
+    saved: RefCell<Option<Settings>>,
+}
+
+impl Autosave {
+    fn run(&self, scene: &Mutex<Scene>) {
+        let Some(path) = &self.path else { return };
+        let mut saved = self.saved.borrow_mut();
+        let current = Settings::capture(&scene.lock().expect("Scene-Lock"), saved.as_ref());
+        if saved.as_ref() == Some(&current) {
+            return;
+        }
+        match config::save(path, &current) {
+            Ok(()) => *saved = Some(current),
+            Err(error) => eprintln!("Einstellungen nicht gespeichert: {error}"),
+        }
+    }
 }
 
 impl Ui {
@@ -193,6 +215,36 @@ fn main() -> Result<(), slint::PlatformError> {
         })?;
     let app = AppWindow::new()?;
     let scene = engine::start(Box::new(FakeBackend));
+
+    let path = config::default_path();
+    let saved = path.as_deref().and_then(config::load);
+    {
+        let mut scene = scene.lock().expect("Scene-Lock");
+        if let Some(settings) = &saved {
+            settings.apply(&mut scene);
+        }
+        // Die Bedienelemente zeigen den geladenen Stand.
+        app.set_selected_effect(
+            Effect::ALL
+                .iter()
+                .position(|&e| e == scene.effect)
+                .unwrap_or(0) as i32,
+        );
+        app.set_color_index(
+            PALETTE
+                .iter()
+                .position(|&c| c == scene.color)
+                .map_or(-1, |i| i as i32),
+        );
+        app.set_speed(scene.speed);
+        app.set_brightness(scene.brightness);
+        app.set_power(scene.power);
+    }
+    let autosave = Rc::new(Autosave {
+        path,
+        saved: RefCell::new(saved),
+    });
+    app.set_version(env!("RGB_CANVAS_VERSION").into());
 
     let cards: Vec<EffectCard> = Effect::ALL
         .into_iter()
@@ -336,6 +388,17 @@ fn main() -> Result<(), slint::PlatformError> {
         scene.apply(Command::Identify(i as usize));
     });
 
+    let save_timer = slint::Timer::default();
+    let (autosave_now, scene_to_save) = (autosave.clone(), ui.scene.clone());
+    save_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_secs(1),
+        move || {
+            autosave_now.run(&scene_to_save);
+        },
+    );
+    let last_scene = ui.scene.clone();
+
     let timer = slint::Timer::default();
     let weak = app.as_weak();
     timer.start(
@@ -350,5 +413,7 @@ fn main() -> Result<(), slint::PlatformError> {
         },
     );
 
-    app.run()
+    app.run()?;
+    autosave.run(&last_scene);
+    Ok(())
 }

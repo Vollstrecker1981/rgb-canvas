@@ -1,0 +1,38 @@
+name: Testversion
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+# Nur der neueste Stand soll im Release landen.
+concurrency:
+  group: testversion
+  cancel-in-progress: true
+
+jobs:
+  appimage:
+    # Ältere Basis, damit die Datei auf möglichst vielen Systemen startet.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Systempakete
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release
+      - name: AppImage packen
+        run: |
+          curl -sSfL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool" | sha256sum -c
+          chmod +x appimagetool
+          packaging/build-appimage.sh ./appimagetool
+      - name: Release ersetzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete testversion --yes --cleanup-tag || true
+          gh release create testversion target/rgb-canvas-x86_64.AppImage \
+            --target "$GITHUB_SHA" --latest --title "Testversion" \
+            --notes "Stand ${GITHUB_SHA::7}. Herunterladen, ausführbar machen, starten (siehe README)."

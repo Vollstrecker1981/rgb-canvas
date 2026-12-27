@@ -1,0 +1,197 @@
+//! Speichert Standorte und Lichteinstellungen zwischen zwei Starts.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::control::Command;
+use crate::effects::{Effect, Rgb};
+use crate::engine::Scene;
+use crate::layout::Placement;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceSettings {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub scale: f32,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub effect: Effect,
+    pub color: Rgb,
+    pub speed: f32,
+    pub brightness: f32,
+    pub power: bool,
+    /// Nach Gerätename. Geräte, die gerade fehlen, behalten ihren Eintrag.
+    pub devices: BTreeMap<String, DeviceSettings>,
+}
+
+impl Settings {
+    /// Den Zustand der Szene aufnehmen; `previous` liefert die Einträge
+    /// von Geräten, die gerade nicht da sind.
+    pub fn capture(scene: &Scene, previous: Option<&Settings>) -> Settings {
+        let mut devices = previous.map(|s| s.devices.clone()).unwrap_or_default();
+        for device in &scene.devices {
+            let p = device.placement;
+            devices.insert(
+                device.info.name.clone(),
+                DeviceSettings {
+                    position: p.position,
+                    yaw: p.yaw,
+                    scale: p.scale,
+                    enabled: device.enabled,
+                },
+            );
+        }
+        Settings {
+            effect: scene.effect,
+            color: scene.color,
+            speed: scene.speed,
+            brightness: scene.brightness,
+            power: scene.power,
+            devices,
+        }
+    }
+
+    /// Gespeichertes auf die Szene übertragen. Werte aus der Datei werden begrenzt.
+    pub fn apply(&self, scene: &mut Scene) {
+        scene.apply(Command::SetEffect(self.effect));
+        scene.apply(Command::SetColor(self.color));
+        scene.apply(Command::SetSpeed(self.speed));
+        scene.apply(Command::SetBrightness(self.brightness));
+        scene.apply(Command::SetPower(self.power));
+        let room = scene.room;
+        for device in &mut scene.devices {
+            let Some(saved) = self.devices.get(&device.info.name) else {
+                continue;
+            };
+            let mut placement = Placement::new(saved.position, saved.yaw.clamp(0.0, 360.0));
+            placement.scale = saved.scale.clamp(0.4, 2.5);
+            placement.move_by([0.0; 3], &room);
+            device.placement = placement;
+            device.enabled = saved.enabled;
+        }
+        scene.advance(0.0);
+    }
+}
+
+/// `$XDG_CONFIG_HOME/rgb-canvas/config.json`, sonst unter `~/.config`.
+pub fn default_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join("rgb-canvas").join("config.json"))
+}
+
+/// Liest die Datei. Fehlt sie oder ist sie unlesbar, gelten die Startwerte;
+/// eine kaputte Datei wird als `.bak` aufgehoben.
+pub fn load(path: &Path) -> Option<Settings> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            if error.kind() != ErrorKind::NotFound {
+                eprintln!("Einstellungen nicht lesbar ({}): {error}", path.display());
+            }
+            return None;
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(settings) => Some(settings),
+        Err(error) => {
+            let backup = path.with_extension("json.bak");
+            eprintln!(
+                "Einstellungen beschädigt, aufgehoben als {}: {error}",
+                backup.display()
+            );
+            if let Err(error) = std::fs::rename(path, backup) {
+                eprintln!("Aufheben fehlgeschlagen: {error}");
+            }
+            None
+        }
+    }
+}
+
+/// Erst in eine zweite Datei schreiben, dann tauschen: so bleibt nie eine halbe Datei.
+pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(settings)?)?;
+    std::fs::rename(temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{Backend, FakeBackend};
+
+    fn scene() -> Scene {
+        Scene::new(FakeBackend.devices())
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("rgb-canvas-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        path
+    }
+
+    #[test]
+    fn saved_state_comes_back() {
+        let dir = folder("roundtrip");
+        let path = dir.join("config.json");
+        let mut changed = scene();
+        changed.effect = Effect::Lava;
+        changed.brightness = 0.4;
+        changed.devices[5].placement.position = [1.0, 2.0, 0.5];
+        changed.devices[5].enabled = false;
+        save(&path, &Settings::capture(&changed, None)).unwrap();
+
+        let mut fresh = scene();
+        load(&path).unwrap().apply(&mut fresh);
+        assert_eq!((fresh.effect, fresh.brightness), (Effect::Lava, 0.4));
+        assert_eq!(fresh.devices[5].placement, changed.devices[5].placement);
+        assert!(!fresh.devices[5].enabled);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_and_broken_files_give_nothing() {
+        let dir = folder("broken");
+        let path = dir.join("config.json");
+        assert!(load(&path).is_none());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "{ halb").unwrap();
+        assert!(load(&path).is_none());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.json.bak")).unwrap(),
+            "{ halb"
+        );
+        assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_devices_are_kept_and_wild_values_limited() {
+        let mut saved = Settings::capture(&scene(), None);
+        let far = DeviceSettings {
+            position: [99.0, -5.0, 0.0],
+            yaw: 0.0,
+            scale: 50.0,
+            enabled: true,
+        };
+        saved.devices.insert("Nicht angeschlossen".into(), far);
+        saved.devices.insert("Maus".into(), far);
+        let mut target = scene();
+        saved.apply(&mut target);
+        assert_eq!(target.devices[1].placement.position, [2.5, 0.0, 0.0]);
+        assert_eq!(target.devices[1].placement.scale, 2.5);
+        let again = Settings::capture(&target, Some(&saved));
+        assert!(again.devices.contains_key("Nicht angeschlossen"));
+    }
+}

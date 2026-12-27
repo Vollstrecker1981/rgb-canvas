@@ -1,12 +1,12 @@
 [package]
 name = "rgb-canvas"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [features]
 default = ["gui"]
 # Ohne diese Funktion baut nur der Kern, z. B. für einen Dienst auf einem Server.
-gui = ["dep:signal-hook", "dep:slint", "dep:slint-build", "dep:glam", "dep:bytemuck"]
+gui = ["dep:slint", "dep:slint-build", "dep:glam", "dep:bytemuck"]
 
 [[bin]]
 name = "rgb-canvas"
@@ -20,9 +20,11 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slint = { version = "1.19", features = ["unstable-wgpu-30", "renderer-femtovg-wgpu"], optional = true }
-signal-hook = { version = "0.3", optional = true }
+signal-hook = "0.3"
 bytemuck = { version = "1", features = ["derive"], optional = true }
 glam = { version = "0.30", optional = true }
+tiny_http = "0.12"
+ureq = { version = "3", default-features = false }
 
 [dev-dependencies]
 pollster = "0.4"

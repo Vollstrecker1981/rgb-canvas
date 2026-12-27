@@ -43,6 +43,11 @@ export component AppWindow inherits Window {
     callback add-lamp(int);
     callback cycle-pace(int);
     callback unlink(int);
+    in property <int> service-state;
+    in property <string> service-message;
+    in property <string> service-url;
+    callback pair(string, string);
+    callback unpair();
     in property <string> version;
     out property <length> view-width;
     out property <length> view-height;
@@ -114,7 +119,8 @@ export component AppWindow inherits Window {
                     Button { text: "Geräte"; current: root.page == 1; clicked => { root.page = 1; } }
                 }
                 Label {
-                    text: root.note;
+                    // Im schmalen Fenster lieber nichts als ein abgeschnittener Satz.
+                    text: root.width < 1100px ? "" : root.note;
                     overflow: elide;
                     color: Theme.muted;
                     font-size: 13px;
@@ -132,8 +138,8 @@ export component AppWindow inherits Window {
                     }
                 }
                 Label { text: round(root.brightness * 100) + " %"; width: 44px; }
-                if root.ha-state == 2 || root.lamps-on: Label { text: "Lampen steuern"; }
-                if root.ha-state == 2 || root.lamps-on: VerticalLayout {
+                if root.ha-state == 2 || root.lamps-on || root.service-state != 0: Label { text: "Lampen steuern"; }
+                if root.ha-state == 2 || root.lamps-on || root.service-state != 0: VerticalLayout {
                     alignment: center;
                     Toggle {
                         label: "Echte Lampen steuern";
@@ -226,6 +232,11 @@ export component AppWindow inherits Window {
             add-lamp(i) => { root.add-lamp(i); }
             cycle-pace(i) => { root.cycle-pace(i); }
             unlink(i) => { root.unlink(i); }
+            service-state: root.service-state;
+            service-message: root.service-message;
+            service-url: root.service-url;
+            pair(u, k) => { root.pair(u, k); }
+            unpair => { root.unpair(); }
             set-enabled(i, on) => { root.enable-device(i, on); }
             identify(i) => { root.identify-device(i); }
         }

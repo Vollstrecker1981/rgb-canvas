@@ -4,7 +4,7 @@
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Command {
     SetEffect(Effect),
     SetColor(Rgb),

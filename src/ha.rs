@@ -64,15 +64,22 @@ pub fn socket_address(input: &str) -> Result<(String, String, u16), Error> {
         }
         None => (false, input),
     };
-    let authority = rest.split('/').next().unwrap_or_default();
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    // Eine ausgeschriebene Schnittstelle bleibt, z. B. die interne für Add-ons.
+    let direct = path.ends_with("websocket");
+    let usual = match (secure, direct) {
+        (true, _) => 443,
+        (false, true) => 80,
+        (false, false) => 8123,
+    };
     let (host, port) = match authority.rsplit_once(':') {
         Some((host, port)) if !port.contains(']') => (
             host,
             port.parse()
                 .map_err(|_| Error::Failed("Der Port in der Adresse ist keine Zahl.".into()))?,
         ),
-        // Ohne Angabe: der übliche Port von Home Assistant, bei https der von https.
-        _ => (authority, if secure { 443 } else { 8123 }),
+        // Ohne Angabe: der übliche Port.
+        _ => (authority, usual),
     };
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if host.is_empty() || host.contains(['@', ' ']) {
@@ -87,7 +94,10 @@ pub fn socket_address(input: &str) -> Result<(String, String, u16), Error> {
     };
     let scheme = if secure { "wss" } else { "ws" };
     Ok((
-        format!("{scheme}://{shown}:{port}/api/websocket"),
+        format!(
+            "{scheme}://{shown}:{port}/{}",
+            if direct { path } else { "api/websocket" }
+        ),
         host.to_string(),
         port,
     ))
@@ -199,6 +209,22 @@ impl Client {
         message["id"] = json!(id);
         self.send(message)?;
         Ok(id)
+    }
+
+    /// Nächste Meldung eines Abonnements; wartet höchstens `wait`.
+    pub fn event(&mut self, wait: Duration) -> Result<Option<Value>, Error> {
+        let _ = self.tcp.set_read_timeout(Some(wait));
+        let start = Instant::now();
+        let result = loop {
+            match self.read() {
+                Ok(Some(message)) if message["type"] == "event" => break Ok(Some(message)),
+                Ok(Some(_)) if start.elapsed() < wait => {}
+                Ok(_) => break Ok(None),
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = self.tcp.set_read_timeout(Some(ANSWER));
+        result
     }
 
     /// Befehl abschicken und auf die Antwort warten.
@@ -377,6 +403,10 @@ mod tests {
         assert_eq!(
             url("https://x.example.org").unwrap(),
             "wss://x.example.org:443/api/websocket"
+        );
+        assert_eq!(
+            url("ws://supervisor/core/websocket").unwrap(),
+            "ws://supervisor:80/core/websocket"
         );
         assert!(url("").is_err() && url("ftp://x").is_err());
     }

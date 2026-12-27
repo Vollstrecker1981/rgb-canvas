@@ -265,6 +265,9 @@ struct Wanted {
 
 /// Welche Lampen gerade was zeigen sollen.
 fn wanted(scene: &Scene) -> Vec<Wanted> {
+    if scene.remote {
+        return Vec::new();
+    }
     scene
         .devices
         .iter()

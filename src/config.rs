@@ -188,11 +188,31 @@ pub fn access_path(settings: &Path) -> PathBuf {
 }
 
 pub fn load_access(path: &Path) -> Option<Access> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    load_private(path)
 }
 
 /// Nur für den eigenen Benutzer lesbar: der Schlüssel öffnet das ganze Haus.
 pub fn save_access(path: &Path, access: &Access) -> io::Result<()> {
+    save_private(path, access)
+}
+
+/// Adresse und Kopplungsschlüssel des Dienstes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pairing {
+    pub url: String,
+    pub key: String,
+}
+
+pub fn pairing_path(settings: &Path) -> PathBuf {
+    settings.with_file_name("dienst.json")
+}
+
+pub fn load_private<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// JSON-Datei, die nur der eigene Benutzer lesen kann.
+pub fn save_private<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(folder) = path.parent() {
@@ -205,7 +225,7 @@ pub fn save_access(path: &Path, access: &Access) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(&temporary)?
-        .write_all(serde_json::to_string(access)?.as_bytes())?;
+        .write_all(serde_json::to_string(value)?.as_bytes())?;
     std::fs::rename(temporary, path)
 }
 

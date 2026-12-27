@@ -11,7 +11,7 @@ Lampen aus **Home Assistant** folgen den Effekten. PC-Geräte (Tastatur, Maus, L
 - [x] Standorte und Lichteinstellungen werden gespeichert
 - [ ] Anbindung an OpenRGB (lokal und über das Netzwerk)
 - [ ] Audio-Effekt, Einrichtungsassistent, Tray, Profile
-- [ ] Dienst ohne Oberfläche (z. B. auf Proxmox)
+- [x] Dienst ohne PC als Home-Assistant-Add-on
 - [x] Lampen über Home Assistant
 - [ ] MCP-Server
 - [x] AppImage zum Herunterladen (Testversion)
@@ -60,6 +60,23 @@ wird der alte Zustand nicht wiederhergestellt.
 Das Token steht in `~/.config/rgb-canvas/homeassistant.json`, nur für deinen Benutzer lesbar.
 **Trennen** löscht die Datei. Bei `http://` geht es unverschlüsselt durchs Heimnetz.
 
+**Ohne PC weiterlaufen lassen (Home-Assistant-Add-on)**
+
+Für Home Assistant OS, z. B. als VM auf Proxmox:
+
+1. In Home Assistant: **Einstellungen → Apps** (früher *Add-ons*) → **App-Store**, oben rechts
+   **⋮ → Repositories**, diese Adresse hinzufügen:
+
+```
+https://github.com/Vollstrecker1981/rgb-canvas
+```
+
+2. **rgb-canvas** installieren, starten, **In der Seitenleiste anzeigen** einschalten.
+3. Die Seite **rgb-canvas** öffnen, unten **PC-App koppeln** aufklappen und den Schlüssel kopieren.
+4. In der PC-App: **Geräte → Dienst ohne PC → Koppeln**.
+
+Der Dienst legt vier Helfer für Automationen an (Lampen, Effekt, Helligkeit, Tempo).
+
 **Raum einrichten**
 
 Oben links auf **Einrichten**. Unten Möbel oder Geräte hinzufügen, in der Ansicht an den Platz
@@ -89,5 +106,13 @@ cargo run
 ```bash
 cargo test
 ```
+
+Den Dienst ohne Add-on starten (Zugang über `RGB_HA_URL` und `RGB_HA_TOKEN`):
+
+```bash
+RGB_DATA=./daten RGB_INGRESS_FROM=127.0.0.1 cargo run --no-default-features --bin rgb-canvasd
+```
+
+Neue Version des Add-ons: `version` in `addon/config.yaml` hochzählen.
 
 Oberfläche: [Slint](https://slint.dev).

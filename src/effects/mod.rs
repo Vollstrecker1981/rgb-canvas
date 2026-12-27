@@ -26,6 +26,17 @@ impl Rgb {
     }
 }
 
+/// Die wählbaren Farben für App und Webseite.
+pub const PALETTE: [Rgb; 7] = [
+    Rgb(0, 170, 255),
+    Rgb(124, 108, 255),
+    Rgb(255, 40, 160),
+    Rgb(255, 40, 30),
+    Rgb(255, 150, 0),
+    Rgb(40, 230, 110),
+    Rgb(255, 255, 255),
+];
+
 /// Farbverlauf über eine Liste von Stützfarben, zyklisch.
 fn gradient(stops: &[Rgb], t: f32) -> Rgb {
     let p = t.rem_euclid(1.0) * stops.len() as f32;

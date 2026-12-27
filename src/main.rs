@@ -13,10 +13,11 @@ use editor::{Editor, PlanView, Selection};
 use rgb_canvas::backend::FakeBackend;
 use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
-use rgb_canvas::effects::{Effect, Rgb};
+use rgb_canvas::effects::{Effect, Rgb, PALETTE};
 use rgb_canvas::engine::{self, Scene};
 use rgb_canvas::lamps::{Lamps, State, Status};
 use rgb_canvas::layout::{FurnitureKind, Kind, Placement};
+use rgb_canvas::remote::{self, Remote};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{
     Color, ComponentHandle, GraphicsAPI, Image, Model, ModelRc, RenderingState, Rgb8Pixel,
@@ -24,16 +25,6 @@ use slint::{
 };
 
 slint::include_modules!();
-
-const PALETTE: [Rgb; 7] = [
-    Rgb(0, 170, 255),
-    Rgb(124, 108, 255),
-    Rgb(255, 40, 160),
-    Rgb(255, 40, 30),
-    Rgb(255, 150, 0),
-    Rgb(40, 230, 110),
-    Rgb(255, 255, 255),
-];
 
 /// Zeile unter dem Gerätenamen.
 fn detail(device: &engine::Device, leds: usize, status: &Status) -> String {
@@ -48,6 +39,17 @@ fn detail(device: &engine::Device, leds: usize, status: &Status) -> String {
         }
         None => format!("Home Assistant: {}", link.entity),
     }
+}
+
+fn effect_index(effect: Effect) -> i32 {
+    Effect::ALL.iter().position(|&e| e == effect).unwrap_or(0) as i32
+}
+
+fn color_index(color: Rgb) -> i32 {
+    PALETTE
+        .iter()
+        .position(|&c| c == color)
+        .map_or(-1, |i| i as i32)
 }
 
 fn color(c: Rgb) -> Color {
@@ -75,6 +77,7 @@ struct Ui {
     editor: RefCell<Editor>,
     lamps: RefCell<Lamps>,
     lamp_list: Rc<VecModel<LampView>>,
+    remote: RefCell<Remote>,
 }
 
 /// Schreibt die Einstellungen, sobald sie sich geändert haben.
@@ -127,6 +130,7 @@ impl Ui {
         let mut taken: Vec<(f32, f32)> = Vec::new();
         let status = self.lamps.borrow().status();
         self.show_lamps(app, &scene, &status);
+        self.show_service(app, &scene);
         for (i, device) in scene.devices.iter().enumerate() {
             let p = device.placement;
             let below = glam::Vec3::from(p.position)
@@ -166,6 +170,48 @@ impl Ui {
         while self.devices.row_count() > scene.devices.len() {
             self.devices.remove(scene.devices.len());
         }
+    }
+
+    /// Lichtbefehl ausführen und bei Kopplung an den Dienst weiterreichen.
+    fn change(&self, scene: &mut Scene, command: Command) {
+        scene.apply(command);
+        if scene.remote {
+            self.remote.borrow().send(command);
+        }
+    }
+
+    /// Stand der Kopplung; die Regler zeigen dann, was der Dienst meldet.
+    fn show_service(&self, app: &AppWindow, scene: &Scene) {
+        let status = self.remote.borrow().status();
+        let report = &status.report;
+        let (state, message) = match &status.state {
+            _ if !scene.remote => (0, String::new()),
+            State::Off | State::Connecting => (1, "Verbindet …".into()),
+            State::Connected if !report.connected => (3, report.message.clone()),
+            State::Connected => (
+                2,
+                "Gekoppelt. Der Dienst steuert die Lampen, auch wenn der PC aus ist.".into(),
+            ),
+            State::Failed(why) => (3, why.clone()),
+        };
+        app.set_service_state(state);
+        app.set_service_message(message.into());
+        if !scene.remote {
+            return;
+        }
+        app.set_selected_effect(effect_index(scene.effect));
+        app.set_color_index(color_index(scene.color));
+        app.set_speed(scene.speed);
+        app.set_brightness(scene.brightness);
+        app.set_power(scene.power);
+        let note = match (state, scene.lamps_on) {
+            (2, true) if report.lamps == 1 => "Dienst steuert 1 Lampe".into(),
+            (2, true) => format!("Dienst steuert {} Lampen", report.lamps),
+            (2, false) => "Dienst bereit, Lampen unverändert".into(),
+            (1, _) => "Verbindet mit dem Dienst …".into(),
+            _ => "Dienst nicht erreichbar".into(),
+        };
+        app.set_note(note.into());
     }
 
     /// Verbindung, Lampenliste und Schalter.
@@ -380,18 +426,8 @@ fn main() -> Result<(), slint::PlatformError> {
             settings.apply(&mut scene);
         }
         // Die Bedienelemente zeigen den geladenen Stand.
-        app.set_selected_effect(
-            Effect::ALL
-                .iter()
-                .position(|&e| e == scene.effect)
-                .unwrap_or(0) as i32,
-        );
-        app.set_color_index(
-            PALETTE
-                .iter()
-                .position(|&c| c == scene.color)
-                .map_or(-1, |i| i as i32),
-        );
+        app.set_selected_effect(effect_index(scene.effect));
+        app.set_color_index(color_index(scene.color));
         app.set_speed(scene.speed);
         app.set_brightness(scene.brightness);
         app.set_power(scene.power);
@@ -418,6 +454,16 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_ha_url(access.url.as_str().into());
         lamps.connect(&access.url, &access.token);
     }
+    let remote = Remote::start(&scene);
+    let pairing_path = config::default_path().map(|p| config::pairing_path(&p));
+    if let Some(pairing) = pairing_path
+        .as_deref()
+        .and_then(config::load_private::<config::Pairing>)
+    {
+        app.set_service_url(pairing.url.as_str().into());
+        scene.lock().expect("Scene-Lock").remote = true;
+        remote.pair(pairing);
+    }
     let ui = Rc::new(Ui {
         scene,
         effects: Rc::new(VecModel::from(cards)),
@@ -427,6 +473,7 @@ fn main() -> Result<(), slint::PlatformError> {
         editor: RefCell::new(Editor::default()),
         lamps: RefCell::new(lamps),
         lamp_list: Rc::new(VecModel::default()),
+        remote: RefCell::new(remote),
     });
 
     // Der gespeicherte Raum kann größer oder kleiner als das Beispiel sein.
@@ -485,25 +532,25 @@ fn main() -> Result<(), slint::PlatformError> {
 
     on!(on_select_effect, |ui, app, scene, i| {
         if let Some(&effect) = Effect::ALL.get(i as usize) {
-            scene.apply(Command::SetEffect(effect));
+            ui.change(&mut scene, Command::SetEffect(effect));
             app.set_selected_effect(i);
         }
     });
     on!(on_set_speed, |ui, app, scene, v| {
-        scene.apply(Command::SetSpeed(v));
+        ui.change(&mut scene, Command::SetSpeed(v));
         app.set_speed(v);
     });
     on!(on_set_brightness, |ui, app, scene, v| {
-        scene.apply(Command::SetBrightness(v));
+        ui.change(&mut scene, Command::SetBrightness(v));
         app.set_brightness(v);
     });
     on!(on_set_power, |ui, app, scene, on| {
-        scene.apply(Command::SetPower(on));
+        ui.change(&mut scene, Command::SetPower(on));
         app.set_power(on);
     });
     on!(on_pick_color, |ui, app, scene, i| {
         if let Some(&c) = PALETTE.get(i as usize) {
-            scene.apply(Command::SetColor(c));
+            ui.change(&mut scene, Command::SetColor(c));
             app.set_color_index(i);
         }
     });
@@ -625,7 +672,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.editor.borrow_mut().reset_layout(&mut scene);
     });
     on!(on_set_lamps, |ui, app, scene, on| {
-        scene.apply(Command::SetLampControl(on));
+        ui.change(&mut scene, Command::SetLampControl(on));
     });
     on!(on_add_lamp, |ui, app, scene, i| {
         if let Some(light) = ui.lamps.borrow().status().lights.get(i as usize) {
@@ -668,6 +715,35 @@ fn main() -> Result<(), slint::PlatformError> {
         app.set_ha_url(url.as_str().into());
         ui.lamps.borrow().connect(&url, &token);
     });
+    let file = pairing_path.clone();
+    on!(on_pair, |ui, app, scene, url, key| {
+        let pairing = config::Pairing {
+            url: url.trim().to_string(),
+            key: key.trim().to_string(),
+        };
+        if pairing.url.is_empty() || pairing.key.is_empty() {
+            return;
+        }
+        if let Some(path) = &file {
+            if let Err(error) = config::save_private(path, &pairing) {
+                eprintln!("Kopplung nicht gespeichert: {error}");
+            }
+        }
+        app.set_service_url(remote::base_url(&pairing.url).into());
+        // Die eigenen Lampenbefehle enden; ab jetzt gilt der Stand des Dienstes.
+        scene.remote = true;
+        scene.lamps_on = false;
+        ui.remote.borrow().pair(pairing);
+    });
+    let file = pairing_path.clone();
+    on!(on_unpair, |ui, app, scene| {
+        scene.remote = false;
+        scene.lamps_on = false;
+        ui.remote.borrow().unpair();
+        if let Some(path) = &file {
+            let _ = std::fs::remove_file(path);
+        }
+    });
     let file = access_path.clone();
     on!(on_ha_disconnect, |ui, app, scene| {
         scene.apply(Command::SetLampControl(false));
@@ -685,6 +761,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     on!(on_identify_device, |ui, app, scene, i| {
         scene.apply(Command::Identify(i as usize));
+        if let Some(device) = scene.devices.get(i as usize).filter(|_| scene.remote) {
+            ui.remote.borrow().identify(&device.info.name);
+        }
     });
 
     let save_timer = slint::Timer::default();
@@ -732,6 +811,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     app.run()?;
     autosave.run(&last_scene);
+    last_ui.remote.borrow_mut().stop();
     // Die echten Lampen gehen in ihren alten Zustand zurück.
     last_ui.lamps.borrow_mut().stop();
     Ok(())

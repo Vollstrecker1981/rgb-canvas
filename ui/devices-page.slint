@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { Label, Button, Toggle } from "widgets.slint";
 import { DeviceView, LampView } from "types.slint";
 import { HaPanel } from "ha-panel.slint";
+import { ServicePanel } from "service-panel.slint";
 
 export component DevicesPage inherits VerticalLayout {
     in property <[DeviceView]> devices;
@@ -23,6 +24,11 @@ export component DevicesPage inherits VerticalLayout {
     callback add-lamp(int);
     callback cycle-pace(int);
     callback unlink(int);
+    in property <int> service-state;
+    in property <string> service-message;
+    in property <string> service-url;
+    callback pair(string, string);
+    callback unpair();
 
     if !root.about: HorizontalLayout {
         vertical-stretch: 1;
@@ -79,16 +85,29 @@ export component DevicesPage inherits VerticalLayout {
             }
         }
         Rectangle { width: 1px; background: Theme.line; }
-        HaPanel {
+        VerticalLayout {
             width: 340px;
-            state: root.ha-state;
-            message: root.ha-message;
-            saved-url: root.ha-url;
-            lamps: root.lamps;
-            connect(u, t) => { root.connect(u, t); }
-            disconnect => { root.disconnect(); }
-            reload => { root.reload(); }
-            add(i) => { root.add-lamp(i); }
+            spacing: 10px;
+            HaPanel {
+                vertical-stretch: 1;
+                state: root.ha-state;
+                message: root.ha-message;
+                saved-url: root.ha-url;
+                lamps: root.lamps;
+                connect(u, t) => { root.connect(u, t); }
+                disconnect => { root.disconnect(); }
+                reload => { root.reload(); }
+                add(i) => { root.add-lamp(i); }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            ServicePanel {
+                vertical-stretch: 0;
+                state: root.service-state;
+                message: root.service-message;
+                saved-url: root.service-url;
+                pair(u, k) => { root.pair(u, k); }
+                unpair => { root.unpair(); }
+            }
         }
     }
     if root.about: VerticalLayout {

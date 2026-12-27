@@ -1,0 +1,19 @@
+name: rgb-canvas
+version: "0.2.0"
+slug: rgb_canvas
+description: Lichteffekte für deine Lampen, auch wenn der PC aus ist
+url: https://github.com/Vollstrecker1981/rgb-canvas
+arch:
+  - amd64
+image: ghcr.io/vollstrecker1981/rgb-canvas-dienst
+init: true
+startup: application
+boot: auto
+homeassistant_api: true
+ingress: true
+panel_icon: mdi:led-strip-variant
+panel_title: rgb-canvas
+ports:
+  8765/tcp: 8765
+ports_description:
+  8765/tcp: Für die PC-App

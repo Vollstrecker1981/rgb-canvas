@@ -24,6 +24,11 @@ const LIST_UPDATED: u32 = 100;
 const UPDATE_LEDS: u32 = 1050;
 const CUSTOM_MODE: u32 = 1100;
 const UPDATE_MODE: u32 = 1101;
+/// Farbart eines Modus: eine eigene Farbe für das ganze Gerät.
+const MODE_COLOR: u32 = 2;
+/// Geräte, die Farben je LED teilweise verschlucken, "Static" aber zuverlässig
+/// annehmen. Ihr Treiber in OpenRGB: Logitech G203 Lightsync.
+const STILL_ONLY: [&str; 1] = ["G203 Lightsync"];
 
 /// Ein Gerät, wie es die Oberfläche braucht.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,6 +57,8 @@ pub struct Before {
 pub struct Controller {
     pub found: Found,
     pub before: Option<Before>,
+    /// Nur eine Farbe für das ganze Gerät, über diesen Modus.
+    pub still: Option<Before>,
 }
 
 fn broken() -> io::Error {
@@ -87,9 +94,14 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Einen Modus überlesen; liefert seine Art der Farbgebung.
-fn mode(r: &mut Reader, version: u32) -> io::Result<u32> {
-    r.text()?;
+struct Mode {
+    name: String,
+    color_mode: u32,
+    colors: usize,
+}
+
+fn mode(r: &mut Reader, version: u32) -> io::Result<Mode> {
+    let name = r.text()?;
     // Wert, Merkmale, Tempo von/bis, (Helligkeit von/bis), Farben von/bis,
     // Tempo, (Helligkeit), Richtung, Farbart.
     let fields = if version >= 3 { 12 } else { 9 };
@@ -97,7 +109,11 @@ fn mode(r: &mut Reader, version: u32) -> io::Result<u32> {
     let color_mode = r.u32()?;
     let colors = r.u16()? as usize;
     r.bytes(colors * 4)?;
-    Ok(color_mode)
+    Ok(Mode {
+        name,
+        color_mode,
+        colors,
+    })
 }
 
 fn kind(device_type: u32) -> Kind {
@@ -129,11 +145,20 @@ fn controller(data: &[u8], version: u32) -> io::Result<Controller> {
     let modes = r.u16()?;
     let active = r.u32()? as i32;
     let mut current = None;
+    let mut fixed = None;
     for i in 0..modes {
         let start = r.0;
-        let color_mode = mode(&mut r, version)?;
+        let read = mode(&mut r, version)?;
+        let data = || start[..start.len() - r.0.len()].to_vec();
         if i32::from(i) == active {
-            current = Some((start[..start.len() - r.0.len()].to_vec(), color_mode));
+            current = Some((data(), read.color_mode));
+        }
+        if read.name == "Static" && read.color_mode == MODE_COLOR && read.colors > 0 {
+            fixed = Some(Before {
+                mode: i32::from(i),
+                data: data(),
+                colors: Vec::new(),
+            });
         }
     }
 
@@ -199,7 +224,9 @@ fn controller(data: &[u8], version: u32) -> io::Result<Controller> {
     } else {
         format!("{name} {}", serial.trim())
     };
+    let still = fixed.filter(|_| STILL_ONLY.iter().any(|part| name.contains(part)));
     Ok(Controller {
+        still,
         before: current.map(|(data, color_mode)| Before {
             mode: active,
             data,
@@ -334,6 +361,16 @@ impl Client {
         self.send(device, UPDATE_LEDS, &data)
     }
 
+    /// Das ganze Gerät über seinen Modus mit eigener Farbe einfärben.
+    pub fn set_still(&mut self, device: u32, still: &Before, color: Rgb) -> io::Result<()> {
+        let mut mode = still.clone();
+        // Die Farben des Modus stehen am Ende seiner Angaben.
+        if let Some(last) = mode.data.len().checked_sub(4) {
+            mode.data[last..].copy_from_slice(&[color.0, color.1, color.2, 0]);
+        }
+        self.restore(device, &mode)
+    }
+
     pub fn restore(&mut self, device: u32, before: &Before) -> io::Result<()> {
         let mut data = (8 + before.data.len() as u32).to_le_bytes().to_vec();
         data.extend_from_slice(&before.mode.to_le_bytes());
@@ -351,6 +388,8 @@ impl Client {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::net::TcpListener;
+    use std::sync::mpsc::{self, Receiver};
 
     fn text(out: &mut Vec<u8>, value: &str) {
         out.extend_from_slice(&(value.len() as u16 + 1).to_le_bytes());
@@ -397,6 +436,72 @@ pub(crate) mod tests {
         short(&mut d, 3);
         numbers(&mut d, &[1, 2, 3]);
         d
+    }
+
+    /// Eine G203 mit den Modi "Direct" (aktiv) und "Static".
+    fn mouse() -> Vec<u8> {
+        let mut d = Vec::new();
+        numbers(&mut d, &[0, 6]);
+        for value in ["Logitech G203 Lightsync", "Logitech", "x", "", "", "usb"] {
+            text(&mut d, value);
+        }
+        short(&mut d, 2);
+        numbers(&mut d, &[0]);
+        for (name, color_mode, colors) in [("Direct", 1, 0), ("Static", 2, 1)] {
+            text(&mut d, name);
+            numbers(&mut d, &[0; 11]);
+            numbers(&mut d, &[color_mode]);
+            short(&mut d, colors);
+            numbers(&mut d, &vec![0; colors as usize]);
+        }
+        short(&mut d, 0);
+        short(&mut d, 3);
+        for name in ["L", "M", "R"] {
+            text(&mut d, name);
+            numbers(&mut d, &[0]);
+        }
+        short(&mut d, 3);
+        numbers(&mut d, &[7, 7, 7]);
+        d
+    }
+
+    /// Ein Server mit dieser Maus. Alles, was sie ändert, kommt im Kanal an.
+    pub(crate) fn server() -> (String, Receiver<(u32, Vec<u8>)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (seen, packets) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut header = [0; 16];
+            while stream.read_exact(&mut header).is_ok() {
+                let mut r = Reader(&header[4..]);
+                let (_, packet, size) = (r.u32().unwrap(), r.u32().unwrap(), r.u32().unwrap());
+                let mut data = vec![0; size as usize];
+                stream.read_exact(&mut data).unwrap();
+                let answer = match packet {
+                    PROTOCOL => 4u32.to_le_bytes().to_vec(),
+                    COUNT => 1u32.to_le_bytes().to_vec(),
+                    DATA => mouse(),
+                    CLIENT_NAME => continue,
+                    _ => {
+                        let _ = seen.send((packet, data));
+                        continue;
+                    }
+                };
+                let mut out = b"ORGB".to_vec();
+                numbers(&mut out, &[0, packet, answer.len() as u32]);
+                out.extend(answer);
+                stream.write_all(&out).unwrap();
+            }
+        });
+        (address, packets)
+    }
+
+    #[test]
+    fn only_the_listed_mouse_uses_its_still_mode() {
+        let read = controller(&mouse(), 4).unwrap();
+        assert_eq!(read.still.unwrap().mode, 1);
+        assert!(controller(&keyboard(), 4).unwrap().still.is_none());
     }
 
     #[test]

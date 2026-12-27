@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Toggle, Slider, Button } from "widgets.slint";
-import { EffectCard, DeviceView, FurnitureView } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView, PlanMark } from "types.slint";
 import { RoomPage } from "room-page.slint";
 import { DevicesPage } from "devices-page.slint";
 import "fonts/Barlow-Regular.ttf";
@@ -9,7 +9,7 @@ import "fonts/Barlow-Medium.ttf";
 import "fonts/Barlow-SemiBold.ttf";
 import "fonts/Barlow-Bold.ttf";
 
-export { EffectCard, DeviceView, FurnitureView }
+export { EffectCard, DeviceView, FurnitureView, PlanMark }
 
 export component AppWindow inherits Window {
     title: "rgb-canvas";
@@ -66,6 +66,20 @@ export component AppWindow inherits Window {
     callback delete-selected();
     callback clear-furniture();
     callback undo();
+    callback release();
+    in property <bool> planning;
+    in property <string> plan-walls;
+    in property <string> plan-furniture;
+    in property <[PlanMark]> plan-corners;
+    in property <[PlanMark]> plan-wall-marks;
+    in property <[PlanMark]> plan-devices;
+    in property <float> room-width: 5;
+    in property <float> room-height: 2.5;
+    in property <float> room-depth: 4;
+    in property <bool> has-corner;
+    callback set-planning(bool);
+    callback resize-room(int, float);
+    callback square-room();
     callback enable-device(int, bool);
     callback identify-device(int);
 
@@ -161,6 +175,20 @@ export component AppWindow inherits Window {
             delete-selected => { root.delete-selected(); }
             clear-furniture => { root.clear-furniture(); }
             undo => { root.undo(); }
+            release => { root.release(); }
+            planning: root.planning;
+            plan-walls: root.plan-walls;
+            plan-furniture: root.plan-furniture;
+            plan-corners: root.plan-corners;
+            plan-wall-marks: root.plan-wall-marks;
+            plan-devices: root.plan-devices;
+            room-width: root.room-width;
+            room-height: root.room-height;
+            room-depth: root.room-depth;
+            has-corner: root.has-corner;
+            set-planning(on) => { root.set-planning(on); }
+            resize-room(a, v) => { root.resize-room(a, v); }
+            square-room => { root.square-room(); }
         }
         if root.page == 1: DevicesPage {
             devices: root.devices;

@@ -15,7 +15,7 @@ Entwurf der Oberfläche mit **simulierten Geräten**. Echte Hardware wird noch n
 - [ ] MCP-Server und Home Assistant
 - [x] AppImage zum Herunterladen (Testversion)
 - [x] Einrichten: Möbel und Geräte hinzufügen, verschieben, löschen
-- [ ] Grundriss und Raumgröße einstellen
+- [x] Grundriss (auch L-Form und schräge Wände) und Raumgröße einstellen
 
 ## Ausprobieren
 
@@ -46,6 +46,10 @@ SLINT_WGPU_CPU=1 ~/Downloads/rgb-canvas-x86_64.AppImage
 Oben links auf **Einrichten**. Unten Möbel oder Geräte hinzufügen, in der Ansicht an den Platz
 ziehen. Was auf einem Möbelstück steht, wandert mit. *Entf* löscht das Gewählte, *Strg+Z* oder
 **Rückgängig** nimmt einen Schritt zurück. Mit **Fertig eingerichtet** sind die Möbel wieder fest.
+
+**Grundriss:** Im Einrichten-Modus auf **Grundriss**. Ecken ziehen, mit einem Plus auf einer
+Wand eine neue Ecke setzen, mit *Entf* die gewählte Ecke entfernen. Darunter Breite, Tiefe und
+Raumhöhe.
 
 **Worauf beim Testen achten**
 

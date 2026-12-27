@@ -26,3 +26,11 @@ export struct FurnitureView {
     depth: float,
     elevation: float,
 }
+
+// Ein Punkt im Grundriss, in Bildpunkten der Ansicht.
+export struct PlanMark {
+    x: length,
+    y: length,
+    text: string,
+    current: bool,
+}

@@ -5,27 +5,156 @@ use serde::{Deserialize, Serialize};
 
 pub type Vec3 = [f32; 3];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Ein Raum mit senkrechten Wänden: Höhe und Ecken des Grundrisses als [x, z],
+/// der Reihe nach verbunden.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Room {
-    pub width: f32,
     pub height: f32,
-    pub depth: f32,
+    pub corners: Vec<[f32; 2]>,
 }
 
 impl Default for Room {
     fn default() -> Self {
-        Room {
-            width: 5.0,
-            height: 2.5,
-            depth: 4.0,
-        }
+        Room::rectangle([0.0, 0.0], 5.0, 4.0, 2.5)
     }
 }
 
+/// Grenzen für gespeicherte und gezeichnete Räume.
+const MAX_CORNERS: usize = 32;
+const MAX_REACH: f32 = 15.0;
+const MIN_WALL: f32 = 0.2;
+
+fn cross(o: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/// Ob sich die Strecken ab und cd berühren oder kreuzen.
+fn segments_touch(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
+    let within = |p: [f32; 2], q: [f32; 2], r: [f32; 2]| {
+        (0..2).all(|i| r[i] >= p[i].min(q[i]) - 1e-4 && r[i] <= p[i].max(q[i]) + 1e-4)
+    };
+    let (d1, d2) = (cross(c, d, a), cross(c, d, b));
+    let (d3, d4) = (cross(a, b, c), cross(a, b, d));
+    if d1 * d2 < -1e-8 && d3 * d4 < -1e-8 {
+        return true;
+    }
+    (d1.abs() < 1e-4 && within(c, d, a))
+        || (d2.abs() < 1e-4 && within(c, d, b))
+        || (d3.abs() < 1e-4 && within(a, b, c))
+        || (d4.abs() < 1e-4 && within(a, b, d))
+}
+
 impl Room {
+    pub fn rectangle(center: [f32; 2], width: f32, depth: f32, height: f32) -> Room {
+        let ([x, z], w, d) = (center, width / 2.0, depth / 2.0);
+        Room {
+            height,
+            corners: vec![
+                [x - w, z - d],
+                [x + w, z - d],
+                [x + w, z + d],
+                [x - w, z + d],
+            ],
+        }
+    }
+
+    /// Wände als Paare aufeinanderfolgender Ecken.
+    pub fn walls(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
+        let n = self.corners.len();
+        (0..n).map(move |i| (self.corners[i], self.corners[(i + 1) % n]))
+    }
+
+    /// Kleinstes Rechteck um den Grundriss: (links hinten, rechts vorne).
+    pub fn bounds(&self) -> ([f32; 2], [f32; 2]) {
+        let start = ([f32::MAX; 2], [f32::MIN; 2]);
+        self.corners.iter().fold(start, |(low, high), c| {
+            (
+                [low[0].min(c[0]), low[1].min(c[1])],
+                [high[0].max(c[0]), high[1].max(c[1])],
+            )
+        })
+    }
+
+    /// Fläche mit Vorzeichen; das Vorzeichen gibt den Umlaufsinn an.
+    pub fn signed_area(&self) -> f32 {
+        self.walls()
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f32>()
+            / 2.0
+    }
+
+    /// Mindestens drei Ecken, keine zu kurze Wand und keine Wände, die sich kreuzen.
+    pub fn is_valid(&self) -> bool {
+        let n = self.corners.len();
+        if !(3..=MAX_CORNERS).contains(&n)
+            || !(1.5..=6.0).contains(&self.height)
+            || self
+                .corners
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite() || v.abs() > MAX_REACH)
+            || self.signed_area().abs() < 1.0
+        {
+            return false;
+        }
+        let walls: Vec<_> = self.walls().collect();
+        for (i, &(a, b)) in walls.iter().enumerate() {
+            if (a[0] - b[0]).hypot(a[1] - b[1]) < MIN_WALL - 1e-4 {
+                return false;
+            }
+            // Nachbarwände teilen sich eine Ecke, sie dürfen nicht zurücklaufen.
+            let next = walls[(i + 1) % n].1;
+            let back = (a[0] - b[0]) * (next[0] - b[0]) + (a[1] - b[1]) * (next[1] - b[1]);
+            if cross(a, b, next).abs() < 1e-4 && back > 0.0 {
+                return false;
+            }
+            for (j, &(c, d)) in walls.iter().enumerate().skip(i + 2) {
+                if !(i == 0 && j == n - 1) && segments_touch(a, b, c, d) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn contains(&self, x: f32, z: f32) -> bool {
+        self.walls()
+            .filter(|(a, b)| {
+                (a[1] > z) != (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]
+            })
+            .count()
+            % 2
+            == 1
+    }
+
+    /// Der Punkt selbst, wenn er im Raum liegt, sonst der nächste auf einer Wand.
+    pub fn keep_inside(&self, x: f32, z: f32) -> [f32; 2] {
+        if self.contains(x, z) {
+            return [x, z];
+        }
+        self.walls()
+            .map(|(a, b)| {
+                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                let t = ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz).max(1e-9);
+                let t = t.clamp(0.0, 1.0);
+                [a[0] + dx * t, a[1] + dz * t]
+            })
+            .min_by(|p, q| {
+                (p[0] - x)
+                    .hypot(p[1] - z)
+                    .total_cmp(&(q[0] - x).hypot(q[1] - z))
+            })
+            .unwrap_or([x, z])
+    }
+
     /// Punkt als Anteile des Raums (0..1): links→rechts, unten→oben, hinten→vorne.
     pub fn normalize(&self, [x, y, z]: Vec3) -> Vec3 {
-        [x / self.width + 0.5, y / self.height, z / self.depth + 0.5]
+        let (low, high) = self.bounds();
+        [
+            (x - low[0]) / (high[0] - low[0]).max(0.1),
+            y / self.height,
+            (z - low[1]) / (high[1] - low[1]).max(0.1),
+        ]
     }
 }
 
@@ -189,10 +318,9 @@ impl Placement {
 
     /// Verschieben; der Mittelpunkt bleibt im Raum.
     pub fn move_by(&mut self, delta: Vec3, room: &Room) {
-        let [x, y, z] = &mut self.position;
-        *x = (*x + delta[0]).clamp(-room.width / 2.0, room.width / 2.0);
-        *y = (*y + delta[1]).clamp(0.0, room.height);
-        *z = (*z + delta[2]).clamp(-room.depth / 2.0, room.depth / 2.0);
+        let [x, y, z] = self.position;
+        let [new_x, new_z] = room.keep_inside(x + delta[0], z + delta[2]);
+        self.position = [new_x, (y + delta[1]).clamp(0.0, room.height), new_z];
     }
 }
 
@@ -380,6 +508,45 @@ mod tests {
         assert!(desk.carries([0.45, 0.77, -1.28]));
         assert!(!desk.carries([0.45, 0.0, -1.28]));
         assert!(!desk.carries([-2.0, 0.77, -1.28]));
+    }
+
+    fn l_shape() -> Room {
+        Room {
+            height: 2.5,
+            corners: vec![
+                [0.0, 0.0],
+                [4.0, 0.0],
+                [4.0, 2.0],
+                [2.0, 2.0],
+                [2.0, 4.0],
+                [0.0, 4.0],
+            ],
+        }
+    }
+
+    #[test]
+    fn l_shaped_room_knows_inside_and_outside() {
+        let room = l_shape();
+        assert!(room.is_valid());
+        assert!(room.contains(1.0, 3.0) && !room.contains(3.0, 3.0));
+        assert_eq!(room.keep_inside(3.0, 2.4), [3.0, 2.0]);
+        assert_eq!(room.normalize([2.0, 1.25, 2.0]), [0.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn crossing_walls_and_slivers_are_rejected() {
+        let mut bow = Room::default();
+        bow.corners.swap(2, 3);
+        assert!(!bow.is_valid());
+        let mut tiny = l_shape();
+        tiny.corners[1] = [0.05, 0.0];
+        assert!(!tiny.is_valid());
+        let mut two = l_shape();
+        two.corners.truncate(2);
+        assert!(!two.is_valid());
+        let mut touching = l_shape();
+        touching.corners[3] = [0.0, 2.0];
+        assert!(!touching.is_valid());
     }
 
     #[test]

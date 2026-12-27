@@ -9,13 +9,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use editor::{Editor, Selection};
+use editor::{Editor, PlanView, Selection};
 use rgb_canvas::backend::FakeBackend;
 use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb};
 use rgb_canvas::engine::{self, Scene};
-use rgb_canvas::layout::{FurnitureKind, Kind};
+use rgb_canvas::layout::{FurnitureKind, Kind, Placement};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{
     Color, ComponentHandle, GraphicsAPI, Image, Model, ModelRc, RenderingState, Rgb8Pixel,
@@ -98,7 +98,11 @@ impl Ui {
                 card.preview = preview(effect, scene.phase, scene.color);
                 self.effects.set_row_data(active, card);
             }
-            self.draw_room(app, &scene);
+            if self.editor.borrow().planning {
+                self.draw_plan(app, &scene);
+            } else {
+                self.draw_room(app, &scene);
+            }
         }
         // Von Beschriftungen, die sich überdecken würden, bleibt nur die erste stehen,
         // außer beim gewählten Gerät.
@@ -114,7 +118,9 @@ impl Ui {
             let free = !taken
                 .iter()
                 .any(|&(x, y)| (x - label_x).abs() < column && (y - label_y).abs() < line);
-            let visible = label.is_some() && (free || selected == Some(Selection::Device(i)));
+            let visible = !self.editor.borrow().planning
+                && label.is_some()
+                && (free || selected == Some(Selection::Device(i)));
             if visible {
                 taken.push((label_x, label_y));
             }
@@ -152,6 +158,11 @@ impl Ui {
             _ => None,
         };
         app.set_editing(editor.editing);
+        app.set_planning(editor.planning);
+        app.set_room_height(scene.room.height);
+        let (low, high) = scene.room.bounds();
+        app.set_room_width(high[0] - low[0]);
+        app.set_room_depth(high[1] - low[1]);
         app.set_can_undo(editor.can_undo());
         app.set_selected_device(device.map_or(-1, |i| i as i32));
         app.set_has_furniture(piece.is_some());
@@ -165,6 +176,85 @@ impl Ui {
                 elevation: f.position[1],
             });
         }
+    }
+
+    /// Grundriss von oben, in Bildpunkten der Ansicht.
+    fn draw_plan(&self, app: &AppWindow, scene: &Scene) {
+        let (width, height) = (app.get_view_width(), app.get_view_height());
+        if width < 8.0 || height < 8.0 {
+            return;
+        }
+        let (view, selected) = {
+            let mut editor = self.editor.borrow_mut();
+            let fits = editor.plan_view.is_some_and(|v| v.size == [width, height]);
+            if !fits {
+                editor.plan_view = Some(PlanView::fit(&scene.room, width, height));
+            }
+            let Some(view) = editor.plan_view else { return };
+            (view, editor.corner)
+        };
+        let outline = |points: &[[f32; 2]]| {
+            let mut path = String::new();
+            for (i, &p) in points.iter().enumerate() {
+                let [x, y] = view.to_screen(p);
+                let command = if i == 0 { 'M' } else { 'L' };
+                path += &format!("{command} {x:.1} {y:.1} ");
+            }
+            path + "Z "
+        };
+        app.set_plan_walls(outline(&scene.room.corners).into());
+        let furniture: String = scene
+            .furniture
+            .iter()
+            .map(|f| {
+                let place = Placement::new(f.position, f.yaw);
+                let (w, d) = (f.size[0] / 2.0, f.size[2] / 2.0);
+                let corners = [[-w, -d], [w, -d], [w, d], [-w, d]].map(|[x, z]| {
+                    let p = place.map([x, 0.0, z]);
+                    [p[0], p[2]]
+                });
+                outline(&corners)
+            })
+            .collect();
+        app.set_plan_furniture(furniture.into());
+        let at = |p: [f32; 2], text: String, current: bool| {
+            let [x, y] = view.to_screen(p);
+            PlanMark {
+                x,
+                y,
+                text: text.into(),
+                current,
+            }
+        };
+        let corners: Vec<PlanMark> = scene
+            .room
+            .corners
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| at(c, String::new(), selected == Some(i)))
+            .collect();
+        let walls: Vec<PlanMark> = scene
+            .room
+            .walls()
+            .map(|(a, b)| {
+                let length = (a[0] - b[0]).hypot(a[1] - b[1]);
+                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                let text = format!("{length:.2} m").replace('.', ",");
+                at(middle, text, false)
+            })
+            .collect();
+        let lamps: Vec<PlanMark> = scene
+            .devices
+            .iter()
+            .map(|d| {
+                let p = d.placement.position;
+                at([p[0], p[2]], d.info.name.clone(), false)
+            })
+            .collect();
+        app.set_plan_corners(ModelRc::new(VecModel::from(corners)));
+        app.set_plan_wall_marks(ModelRc::new(VecModel::from(walls)));
+        app.set_plan_devices(ModelRc::new(VecModel::from(lamps)));
+        app.set_has_corner(selected.is_some());
     }
 
     fn draw_room(&self, app: &AppWindow, scene: &Scene) {
@@ -247,9 +337,15 @@ fn main() -> Result<(), slint::PlatformError> {
         effects: Rc::new(VecModel::from(cards)),
         devices: Rc::new(VecModel::default()),
         renderer: RefCell::new(None),
-        camera: Cell::new(view::Camera::preset(0)),
+        camera: Cell::new(view::Camera::framing(0, &Default::default())),
         editor: RefCell::new(Editor::default()),
     });
+
+    // Der gespeicherte Raum kann größer oder kleiner als das Beispiel sein.
+    ui.camera.set(view::Camera::framing(
+        0,
+        &ui.scene.lock().expect("Scene-Lock").room,
+    ));
 
     // Die Grafikkarte steht erst bereit, wenn Slint das Fenster angelegt hat.
     let setup = ui.clone();
@@ -324,18 +420,27 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_press, |ui, app, scene, x, y| {
-        let aspect = Ui::aspect(&app);
-        ui.editor
-            .borrow_mut()
-            .press(&scene, &ui.camera.get(), x, y, aspect);
+        let (width, height) = (app.get_view_width(), app.get_view_height());
+        let mut editor = ui.editor.borrow_mut();
+        if editor.planning {
+            editor.plan_press(&mut scene, x * width, y * height);
+        } else {
+            editor.press(&scene, &ui.camera.get(), x, y, Ui::aspect(&app));
+        }
     });
     on!(on_drag, |ui, app, scene, x, y| {
-        let aspect = Ui::aspect(&app);
+        let (width, height) = (app.get_view_width(), app.get_view_height());
         let mut camera = ui.camera.get();
-        ui.editor
-            .borrow_mut()
-            .drag(&mut scene, &mut camera, x, y, aspect);
-        ui.camera.set(camera);
+        let mut editor = ui.editor.borrow_mut();
+        if editor.planning {
+            editor.plan_drag(&mut scene, x * width, y * height);
+        } else {
+            editor.drag(&mut scene, &mut camera, x, y, Ui::aspect(&app));
+            ui.camera.set(camera);
+        }
+    });
+    on!(on_release, |ui, app, scene| {
+        ui.editor.borrow_mut().release(&mut scene);
     });
     on!(on_zoom, |ui, app, scene, factor| {
         let mut camera = ui.camera.get();
@@ -343,18 +448,46 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.camera.set(camera);
     });
     on!(on_camera, |ui, app, scene, preset| {
-        ui.camera.set(view::Camera::preset(preset as usize));
+        ui.camera
+            .set(view::Camera::framing(preset as usize, &scene.room));
     });
     on!(on_set_editing, |ui, app, scene, editing| {
+        let was_planning = ui.editor.borrow().planning;
         ui.editor.borrow_mut().set_editing(editing);
+        if was_planning {
+            ui.camera.set(view::Camera::framing(0, &scene.room));
+        }
     });
-    on!(on_cycle_device, |ui, app, scene, step| {
-        ui.editor.borrow_mut().cycle(&scene, step);
+    on!(on_set_planning, |ui, app, scene, planning| {
+        ui.editor.borrow_mut().set_planning(planning);
+        if !planning {
+            ui.camera.set(view::Camera::framing(0, &scene.room));
+        }
     });
-    on!(on_nudge_device, |ui, app, scene, x, y, z| {
+    on!(on_resize_room, |ui, app, scene, axis, value| {
         ui.editor
             .borrow_mut()
-            .nudge(&mut scene, glam::Vec3::new(x, y, z));
+            .resize_room(&mut scene, axis as usize, value);
+    });
+    on!(on_square_room, |ui, app, scene| {
+        ui.editor.borrow_mut().square_room(&mut scene);
+    });
+    on!(on_cycle_device, |ui, app, scene, step| {
+        let mut editor = ui.editor.borrow_mut();
+        if editor.planning {
+            editor.cycle_corner(&scene, step);
+        } else {
+            editor.cycle(&scene, step);
+        }
+    });
+    on!(on_nudge_device, |ui, app, scene, x, y, z| {
+        let mut editor = ui.editor.borrow_mut();
+        if editor.planning {
+            // Im Grundriss reichen die Pfeiltasten; das Raster ist 10 cm.
+            editor.move_corner(&mut scene, x * 2.0, z * 2.0);
+        } else {
+            editor.nudge(&mut scene, glam::Vec3::new(x, y, z));
+        }
     });
     on!(on_set_device_height, |ui, app, scene, height| {
         ui.editor.borrow_mut().set_height(&mut scene, height);
@@ -381,7 +514,12 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_delete_selected, |ui, app, scene| {
-        ui.editor.borrow_mut().delete(&mut scene);
+        let mut editor = ui.editor.borrow_mut();
+        if editor.planning {
+            editor.remove_corner(&mut scene);
+        } else {
+            editor.delete(&mut scene);
+        }
     });
     on!(on_clear_furniture, |ui, app, scene| {
         ui.editor.borrow_mut().clear_furniture(&mut scene);

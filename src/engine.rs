@@ -93,11 +93,15 @@ impl Scene {
     pub fn new_device(&mut self, kind: Kind) -> usize {
         let name = self.free_name(kind.name());
         let height = kind.default_height(&self.room);
+        let (low, high) = self.room.bounds();
+        let [x, z] = self
+            .room
+            .keep_inside((low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0);
         self.add_device(DeviceInfo {
             name,
             kind,
             leds: kind.default_leds(),
-            placement: Placement::new([0.0, height, 0.0], 0.0),
+            placement: Placement::new([x, height, z], 0.0),
             added: true,
         })
     }

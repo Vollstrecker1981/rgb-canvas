@@ -49,27 +49,36 @@ pub struct Camera {
 }
 
 impl Camera {
-    pub fn preset(index: usize) -> Camera {
-        let (yaw, pitch, distance) = match index {
-            1 => (0.0, 10.0, 6.4),  // von vorne
-            2 => (0.0, 88.0, 7.4),  // von oben
-            _ => (22.0, 35.0, 7.7), // schräg
+    /// Feste Blickwinkel, passend zur Größe des Raums: 0 schräg, 1 vorne, 2 oben.
+    pub fn framing(preset: usize, room: &Room) -> Camera {
+        let (yaw, pitch, distance) = match preset {
+            1 => (0.0, 10.0, 6.4),
+            2 => (0.0, 88.0, 7.4),
+            _ => (22.0, 35.0, 7.7),
         };
+        let (low, high) = room.bounds();
+        let size = ((high[0] - low[0]) / 5.0)
+            .max((high[1] - low[1]) / 4.0)
+            .max(room.height / 3.0);
         Camera {
             yaw,
             pitch,
-            distance,
-            target: Vec3::new(0.0, 0.4, 0.1),
+            distance: distance * size,
+            target: Vec3::new(
+                (low[0] + high[0]) / 2.0,
+                room.height * 0.16,
+                (low[1] + high[1]) / 2.0 + 0.1 * size,
+            ),
         }
     }
 
     pub fn orbit(&mut self, dx: f32, dy: f32) {
-        self.yaw = (self.yaw - dx * 180.0).clamp(-85.0, 85.0);
+        self.yaw = (self.yaw - dx * 180.0 + 180.0).rem_euclid(360.0) - 180.0;
         self.pitch = (self.pitch + dy * 120.0).clamp(2.0, 88.0);
     }
 
     pub fn zoom(&mut self, factor: f32) {
-        self.distance = (self.distance * factor).clamp(1.2, 10.0);
+        self.distance = (self.distance * factor).clamp(1.2, 60.0);
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -79,7 +88,7 @@ impl Camera {
     }
 
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
-        let projection = Mat4::perspective_rh(FOV.to_radians(), aspect, 0.05, 60.0);
+        let projection = Mat4::perspective_rh(FOV.to_radians(), aspect, 0.05, 200.0);
         projection * Mat4::look_at_rh(self.eye(), self.target, Vec3::Y)
     }
 
@@ -232,18 +241,59 @@ impl Builder {
     }
 }
 
+/// Ein Vieleck ohne Überschneidungen in Dreiecke zerlegen ("Ohren abschneiden").
+fn triangulate(room: &Room) -> Vec<[[f32; 2]; 3]> {
+    let mut points = room.corners.clone();
+    if room.signed_area() < 0.0 {
+        points.reverse();
+    }
+    let side = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let mut triangles = Vec::new();
+    while points.len() > 3 {
+        let n = points.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
+            side(a, b, c) > 1e-6
+                && points.iter().all(|&p| {
+                    p == a
+                        || p == b
+                        || p == c
+                        || side(a, b, p) < 0.0
+                        || side(b, c, p) < 0.0
+                        || side(c, a, p) < 0.0
+                })
+        });
+        // Ohne Ohr liegen Ecken auf einer Geraden: eine davon einfach weglassen.
+        let i = ear.unwrap_or(0);
+        if ear.is_some() {
+            triangles.push([points[(i + n - 1) % n], points[i], points[(i + 1) % n]]);
+        }
+        points.remove(i);
+    }
+    if let [a, b, c] = points[..] {
+        triangles.push([a, b, c]);
+    }
+    triangles
+}
+
 /// Boden und Wände. Wände vor der Kamera bleiben offen.
 fn room(b: &mut Builder, room: &Room, eye: Vec3) {
-    let (w, h, d) = (room.width / 2.0, room.height, room.depth / 2.0);
-    let v = Vec3::new;
-    let floor = [v(-w, 0.0, -d), v(w, 0.0, -d), v(w, 0.0, d), v(-w, 0.0, d)];
-    b.quad(floor, Vec3::Y, gray(0.22), 0.0);
-    let back = [v(-w, 0.0, -d), v(w, 0.0, -d), v(w, h, -d), v(-w, h, -d)];
-    b.quad(back, Vec3::Z, gray(0.3), 0.0);
-    for (x, inward) in [(-w, Vec3::X), (w, -Vec3::X)] {
-        if (eye - v(x, 0.0, 0.0)).dot(inward) > 0.0 {
-            let side = [v(x, 0.0, -d), v(x, 0.0, d), v(x, h, d), v(x, h, -d)];
-            b.quad(side, inward, gray(0.26), 0.0);
+    let floor = |p: [f32; 2]| Vec3::new(p[0], 0.0, p[1]);
+    for triangle in triangulate(room) {
+        b.triangle(triangle.map(floor), [Vec3::Y; 3], gray(0.22), 0.0);
+    }
+    let winding = room.signed_area().signum();
+    let up = Vec3::Y * room.height;
+    for (from, to) in room.walls() {
+        let (a, c) = (floor(from), floor(to));
+        let along = (c - a).normalize_or_zero();
+        let inward = Vec3::new(-along.z, 0.0, along.x) * winding;
+        if (eye - a).dot(inward) > 0.0 {
+            // Seitenwände etwas dunkler als Vorder- und Rückwand.
+            let shade = 0.3 - 0.04 * inward.x.abs();
+            b.quad([a, c, c + up, a + up], inward, gray(shade), 0.0);
         }
     }
 }
@@ -553,11 +603,15 @@ mod tests {
         Scene::new(FakeBackend.devices())
     }
 
+    fn camera(preset: usize) -> Camera {
+        Camera::framing(preset, &Room::default())
+    }
+
     #[test]
     fn click_on_a_projected_device_picks_it() {
         let scene = scene();
         for preset in 0..3 {
-            let camera = Camera::preset(preset);
+            let camera = Camera::framing(preset, &Room::default());
             // Sofalicht und Fensterbank stehen aus jedem Blickwinkel frei.
             for device in [5, 8] {
                 let at = Vec3::from(scene.devices[device].placement.position);
@@ -569,7 +623,7 @@ mod tests {
 
     #[test]
     fn plane_hit_matches_projection() {
-        let camera = Camera::preset(0);
+        let camera = camera(0);
         let point = Vec3::new(0.4, 0.77, -1.2);
         let (x, y) = camera.project(point, 1.7).unwrap();
         let hit = camera.on_plane(x, y, 1.7, 0.77).unwrap();
@@ -577,9 +631,39 @@ mod tests {
     }
 
     #[test]
+    fn floor_of_any_shape_is_covered_exactly() {
+        let mut room = Room {
+            height: 2.5,
+            corners: vec![
+                [0.0, 0.0],
+                [4.0, 0.0],
+                [4.0, 2.0],
+                [2.0, 2.0],
+                [2.0, 4.0],
+                [0.0, 4.0],
+            ],
+        };
+        for _ in 0..2 {
+            let area: f32 = triangulate(&room)
+                .iter()
+                .map(|&corners| {
+                    let part = Room {
+                        height: 2.5,
+                        corners: corners.to_vec(),
+                    };
+                    part.signed_area().abs()
+                })
+                .sum();
+            assert!((area - 12.0).abs() < 1e-4, "{area}");
+            // Auch andersherum gezeichnet.
+            room.corners.reverse();
+        }
+    }
+
+    #[test]
     fn click_on_furniture_picks_it() {
         let scene = scene();
-        let camera = Camera::preset(2);
+        let camera = camera(2);
         // Von oben: die Mitte des Sofas liegt frei.
         let (center, _) = extent(&scene.furniture[6]);
         let (x, y) = camera.project(center, 2.0).unwrap();
@@ -590,10 +674,10 @@ mod tests {
     #[test]
     fn dark_scene_casts_no_light() {
         let mut scene = scene();
-        assert!(!build(&scene, &Camera::preset(0), None).lights.is_empty());
+        assert!(!build(&scene, &camera(0), None).lights.is_empty());
         scene.power = false;
         scene.advance(0.0);
-        let dark = build(&scene, &Camera::preset(0), Some(Selection::Device(0)));
+        let dark = build(&scene, &camera(0), Some(Selection::Device(0)));
         assert!(dark.lights.is_empty() && dark.halo.is_empty());
     }
 }

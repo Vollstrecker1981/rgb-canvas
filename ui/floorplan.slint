@@ -1,0 +1,135 @@
+// Der Grundriss von oben und seine Regler.
+import { Theme } from "theme.slint";
+import { Label, Button } from "widgets.slint";
+import { PlanMark } from "types.slint";
+import { Setting } from "setting.slint";
+
+export component FloorPlan inherits Rectangle {
+    in property <string> walls;
+    in property <string> furniture;
+    in property <[PlanMark]> corners;
+    in property <[PlanMark]> wall-marks;
+    in property <[PlanMark]> devices;
+    background: #101010;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: root.walls;
+        fill: #222222;
+        stroke: Theme.text;
+        stroke-width: 3px;
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: root.furniture;
+        fill: #ffffff10;
+        stroke: #707070;
+        stroke-width: 1px;
+    }
+    for lamp in root.devices: Rectangle {
+        x: lamp.x - 3px;
+        y: lamp.y - 3px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.muted;
+    }
+    // Wandmitte: Pluszeichen für eine neue Ecke, daneben die Länge.
+    for wall in root.wall-marks: Rectangle {
+        x: wall.x - 9px;
+        y: wall.y - 9px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.raised;
+        border-width: 1px;
+        border-color: Theme.muted;
+        Label { text: "+"; horizontal-alignment: center; }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 20px;
+            width: length.preferred-width + 8px;
+            height: 17px;
+            border-radius: 4px;
+            background: #101010c0;
+            length := Label { text: wall.text; font-size: 12px; horizontal-alignment: center; }
+        }
+    }
+    for corner in root.corners: Rectangle {
+        x: corner.x - self.width / 2;
+        y: corner.y - self.height / 2;
+        width: corner.current ? 20px : 14px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: corner.current ? Theme.text : Theme.bg;
+        border-width: 3px;
+        border-color: Theme.text;
+    }
+}
+
+export component PlanPanel inherits VerticalLayout {
+    in property <float> room-width;
+    in property <float> room-height;
+    in property <float> room-depth;
+    in property <bool> has-corner;
+    in property <bool> can-undo;
+    callback resize-room(int, float);
+    callback remove-corner();
+    callback square-room();
+    callback undo();
+    spacing: 10px;
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 10px;
+        Label {
+            text: "Ecken ziehen. Ein Plus auf einer Wand setzt eine neue Ecke.";
+            color: Theme.muted;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.has-corner: Button { text: "Ecke entfernen"; clicked => { root.remove-corner(); } }
+        Button { text: "Als Rechteck"; clicked => { root.square-room(); } }
+        Button {
+            text: "Rückgängig";
+            opacity: root.can-undo ? 1 : 0.4;
+            clicked => { root.undo(); }
+        }
+    }
+    HorizontalLayout {
+        height: 24px;
+        spacing: 24px;
+        Setting {
+            label: "Breite";
+            shown: floor(round(self.value * 10) / 10) + "," + mod(round(self.value * 10), 10) + " m";
+            value: root.room-width;
+            minimum: 1.5;
+            maximum: 12;
+            changed(v) => { root.resize-room(0, v); }
+        }
+        Setting {
+            label: "Tiefe";
+            shown: floor(round(self.value * 10) / 10) + "," + mod(round(self.value * 10), 10) + " m";
+            value: root.room-depth;
+            minimum: 1.5;
+            maximum: 12;
+            changed(v) => { root.resize-room(2, v); }
+        }
+        Setting {
+            label: "Raumhöhe";
+            shown: floor(round(self.value * 10) / 10) + "," + mod(round(self.value * 10), 10) + " m";
+            value: root.room-height;
+            minimum: 1.8;
+            maximum: 5;
+            changed(v) => { root.resize-room(1, v); }
+        }
+    }
+    // Gleiche Höhe wie die Leiste mit den Möbeln, damit die Ansicht nicht springt.
+    Rectangle { height: 68px; }
+}

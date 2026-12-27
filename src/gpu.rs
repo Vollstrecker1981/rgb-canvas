@@ -281,7 +281,7 @@ mod tests {
         let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut renderer = Renderer::new(device.clone(), queue);
         let scene = Scene::new(FakeBackend.devices());
-        let camera = Camera::preset(0);
+        let camera = Camera::framing(0, &Default::default());
         let geometry = build(&scene, &camera, Some(crate::editor::Selection::Device(0)));
         let image = renderer.render(&geometry, &camera, 640, 360);
         assert_eq!((image.width(), image.height()), (640, 360));

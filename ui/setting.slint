@@ -1,0 +1,26 @@
+import { Theme } from "theme.slint";
+import { Label, Slider } from "widgets.slint";
+
+// Regler mit Beschriftung und Wert.
+export component Setting inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    callback changed(float);
+    spacing: 8px;
+    Label { text: root.label; color: Theme.muted; }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Slider {
+            label: root.label;
+            value: root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            changed(v) => { root.changed(v); }
+        }
+    }
+    Label { text: root.shown; width: 48px; }
+}

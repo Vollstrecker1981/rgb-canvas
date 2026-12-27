@@ -10,7 +10,7 @@ use crate::backend::DeviceInfo;
 use crate::control::Command;
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
-use crate::layout::{Furniture, Kind, Placement};
+use crate::layout::{Furniture, Kind, Placement, Room};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceSettings {
@@ -37,6 +37,8 @@ pub struct Settings {
     /// Fehlt in Dateien der ersten Testversion: dann bleibt das Beispielzimmer.
     #[serde(default)]
     pub furniture: Option<Vec<Furniture>>,
+    #[serde(default)]
+    pub room: Option<Room>,
 }
 
 impl Settings {
@@ -70,6 +72,7 @@ impl Settings {
             devices,
             removed: scene.removed.clone(),
             furniture: Some(scene.furniture.clone()),
+            room: Some(scene.room.clone()),
         }
     }
 
@@ -80,7 +83,10 @@ impl Settings {
         scene.apply(Command::SetSpeed(self.speed));
         scene.apply(Command::SetBrightness(self.brightness));
         scene.apply(Command::SetPower(self.power));
-        let room = scene.room;
+        if let Some(room) = self.room.as_ref().filter(|r| r.is_valid()) {
+            scene.room = room.clone();
+        }
+        let room = scene.room.clone();
         if let Some(furniture) = &self.furniture {
             scene.furniture = furniture.clone();
             scene.furniture.iter_mut().for_each(|f| f.limit(&room));
@@ -234,6 +240,21 @@ mod tests {
         };
         assert_eq!(names(&fresh), names(&changed));
         assert_eq!(fresh.furniture, changed.furniture);
+    }
+
+    #[test]
+    fn room_is_restored_and_a_broken_one_ignored() {
+        let mut changed = scene();
+        changed.room = Room::rectangle([1.0, 0.0], 8.0, 3.0, 3.0);
+        let mut saved = Settings::capture(&changed, None);
+        let mut fresh = scene();
+        saved.apply(&mut fresh);
+        assert_eq!(fresh.room, changed.room);
+
+        saved.room.as_mut().unwrap().corners.truncate(1);
+        let mut fresh = scene();
+        saved.apply(&mut fresh);
+        assert_eq!(fresh.room, Room::default());
     }
 
     #[test]

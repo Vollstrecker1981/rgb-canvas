@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Label, Button, Slider, FocusRing } from "widgets.slint";
-import { EffectCard, DeviceView, FurnitureView } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView, PlanMark } from "types.slint";
+import { FloorPlan, PlanPanel } from "floorplan.slint";
 import { EditPanel } from "edit-panel.slint";
 
 component EffectTile inherits Rectangle {
@@ -94,6 +95,19 @@ export component RoomPage inherits VerticalLayout {
     callback delete-selected();
     callback clear-furniture();
     callback undo();
+    callback release();
+    in property <bool> planning;
+    in property <string> plan-walls;
+    in property <string> plan-furniture;
+    in property <[PlanMark]> plan-corners;
+    in property <[PlanMark]> plan-wall-marks;
+    in property <[PlanMark]> plan-devices;
+    in property <float> room-width;
+    in property <float> room-depth;
+    in property <bool> has-corner;
+    callback set-planning(bool);
+    callback resize-room(int, float);
+    callback square-room();
 
     padding: 20px;
     padding-top: 14px;
@@ -121,19 +135,28 @@ export component RoomPage inherits VerticalLayout {
             source: root.room;
             image-fit: fill;
         }
+        if root.planning: FloorPlan {
+            walls: root.plan-walls;
+            furniture: root.plan-furniture;
+            corners: root.plan-corners;
+            wall-marks: root.plan-wall-marks;
+            devices: root.plan-devices;
+        }
         TouchArea {
-            mouse-cursor: self.pressed ? grabbing : grab;
+            mouse-cursor: self.pressed ? grabbing : root.planning ? default : grab;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down) {
                     keys.focus();
                     root.press(self.mouse-x / self.width, self.mouse-y / self.height);
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    root.release();
                 }
             }
             moved => {
                 if (self.pressed) { root.drag(self.mouse-x / self.width, self.mouse-y / self.height); }
             }
             scroll-event(e) => {
-                root.zoom(e.delta-y > 0 ? 0.9 : 1.1);
+                if (!root.planning) { root.zoom(e.delta-y > 0 ? 0.9 : 1.1); }
                 accept
             }
         }
@@ -155,7 +178,7 @@ export component RoomPage inherits VerticalLayout {
         Label {
             x: 14px;
             y: parent.height - self.height - 10px;
-            text: (root.editing ? "Möbel und Geräte" : "Geräte") + " ziehen zum Verschieben, Hintergrund ziehen zum Drehen, Mausrad zum Zoomen";
+            text: root.planning ? "Von oben gesehen, Raster 10 cm. Punkte zeigen deine Geräte." : (root.editing ? "Möbel und Geräte" : "Geräte") + " ziehen zum Verschieben, Hintergrund ziehen zum Drehen, Mausrad zum Zoomen";
             font-size: 13px;
             color: Theme.muted;
         }
@@ -164,13 +187,18 @@ export component RoomPage inherits VerticalLayout {
             y: 10px;
             width: self.preferred-width;
             height: 30px;
+            spacing: 6px;
             Button {
                 text: root.editing ? "Fertig eingerichtet" : "Einrichten";
                 current: root.editing;
                 clicked => { root.set-editing(!root.editing); }
             }
+            if root.editing: Button {
+                text: root.planning ? "Zurück zur 3D-Ansicht" : "Grundriss";
+                clicked => { root.set-planning(!root.planning); }
+            }
         }
-        HorizontalLayout {
+        if !root.planning: HorizontalLayout {
             x: parent.width - self.preferred-width - 10px;
             y: 10px;
             width: self.preferred-width;
@@ -199,7 +227,18 @@ export component RoomPage inherits VerticalLayout {
         }
     }
 
-    if root.editing: EditPanel {
+    if root.planning: PlanPanel {
+        room-width: root.room-width;
+        room-height: root.room-height;
+        room-depth: root.room-depth;
+        has-corner: root.has-corner;
+        can-undo: root.can-undo;
+        resize-room(a, v) => { root.resize-room(a, v); }
+        remove-corner => { root.delete-selected(); }
+        square-room => { root.square-room(); }
+        undo => { root.undo(); }
+    }
+    if root.editing && !root.planning: EditPanel {
         devices: root.devices;
         selected-device: root.selected-device;
         has-furniture: root.has-furniture;

@@ -1,0 +1,55 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Label, Heading, Button, Toggle } from "widgets.slint";
+import { DeviceView } from "types.slint";
+
+export component DevicesPage inherits VerticalLayout {
+    in property <[DeviceView]> devices;
+    callback set-enabled(int, bool);
+    callback identify(int);
+
+    padding: 28px;
+    spacing: 12px;
+
+    Heading { text: "Geräte"; }
+
+    for device[i] in root.devices: Rectangle {
+        height: 68px;
+        border-radius: Theme.radius;
+        background: Theme.card;
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                horizontal-stretch: 1;
+                Label { text: device.name; font-size: 15px; font-weight: 600; }
+                Label {
+                    text: device.kind + " · " + device.led-count + " LEDs";
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button { text: "Blinken"; clicked => { root.identify(i); } }
+            }
+            VerticalLayout {
+                alignment: center;
+                Toggle {
+                    label: device.name + " ein oder aus";
+                    checked: device.enabled;
+                    toggled(on) => { root.set-enabled(i, on); }
+                }
+            }
+        }
+    }
+
+    Rectangle { vertical-stretch: 1; }
+    HorizontalLayout {
+        alignment: end;
+        AboutSlint { width: 120px; height: 90px; }
+    }
+}

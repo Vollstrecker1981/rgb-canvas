@@ -1,0 +1,24 @@
+[package]
+name = "rgb-canvas"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["gui"]
+# Ohne diese Funktion baut nur der Kern, z. B. für einen Dienst auf einem Server.
+gui = ["dep:slint", "dep:slint-build"]
+
+[[bin]]
+name = "rgb-canvas"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[dependencies]
+slint = { version = "1.19", optional = true }
+
+[build-dependencies]
+slint-build = { version = "1.19", optional = true }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,27 @@
+export struct EffectCard {
+    name: string,
+    description: string,
+    preview: image,
+    uses-color: bool,
+}
+
+// Positionen und Maße sind Anteile der Fläche (0..1).
+export struct LedDot {
+    x: float,
+    y: float,
+    color: color,
+}
+
+export struct DeviceView {
+    name: string,
+    kind: string,
+    led-count: int,
+    enabled: bool,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    size: float,
+    rotation: float,
+    leds: [LedDot],
+}

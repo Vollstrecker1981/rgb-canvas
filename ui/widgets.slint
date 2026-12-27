@@ -1,0 +1,106 @@
+import { Theme } from "theme.slint";
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+export component Heading inherits Label {
+    font-size: 24px;
+    font-weight: 700;
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked <=> touch.clicked;
+    height: 34px;
+    min-width: label.preferred-width + 32px;
+    border-radius: 9px;
+    background: primary ? (touch.has-hover ? Theme.accent.brighter(15%) : Theme.accent)
+        : (touch.has-hover ? Theme.card-hover.brighter(20%) : Theme.card-hover);
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { touch.clicked(); }
+    label := Label {
+        text: root.text;
+        horizontal-alignment: center;
+    }
+    touch := TouchArea { mouse-cursor: pointer; }
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <string> label;
+    callback toggled(bool);
+    width: 46px;
+    height: 26px;
+    border-radius: 13px;
+    background: checked ? Theme.accent : Theme.line;
+    animate background { duration: 150ms; }
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+    Rectangle {
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: white;
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        animate x { duration: 150ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <string> label;
+    callback changed(float);
+    property <float> ratio: clamp((value - minimum) / (maximum - minimum), 0, 1);
+    height: 24px;
+    min-width: 120px;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: value;
+    accessible-value-minimum: minimum;
+    accessible-value-maximum: maximum;
+
+    function pick(px: length) {
+        root.changed(minimum + (maximum - minimum) * clamp((px - 9px) / (root.width - 18px), 0, 1));
+    }
+
+    Rectangle {
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.line;
+        Rectangle {
+            x: 0;
+            width: 9px + (parent.width - 18px) * root.ratio;
+            border-radius: 3px;
+            background: Theme.accent;
+        }
+    }
+    Rectangle {
+        x: (root.width - self.width) * root.ratio;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: white;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.pick(self.mouse-x); }
+        }
+        moved => { if (self.pressed) { root.pick(self.mouse-x); } }
+    }
+}

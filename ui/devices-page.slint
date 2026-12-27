@@ -21,7 +21,7 @@ export component DevicesPage inherits VerticalLayout {
                 spacing: 20px;
                 Label { text: device.name; font-size: 17px; font-weight: 600; width: 220px; }
                 Label {
-                    text: device.led-count + " LEDs";
+                    text: device.led-count == 1 ? "1 LED" : device.led-count + " LEDs";
                     color: Theme.muted;
                     horizontal-stretch: 1;
                 }

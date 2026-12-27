@@ -103,12 +103,9 @@ fn every(pace: Pace) -> Duration {
 /// Ob jetzt gesendet werden soll: Neues nach der Pause des Geräts, Gleiches
 /// einmal zur Bestätigung und dann nur noch selten. Nach einem neuen Übernehmen
 /// (`sent` leer) sofort.
-/// Ohne `again` (Geräte mit nur einer Farbe, die zuverlässig ankommt) nur Neues.
-fn due(taken: &Taken, want: &Want, now: Instant, again: bool) -> bool {
+fn due(taken: &Taken, want: &Want, now: Instant) -> bool {
     let pause = if taken.sent != want.colors {
         want.every
-    } else if !again {
-        return taken.sent.is_empty();
     } else if taken.repeated {
         REFRESH
     } else {
@@ -203,32 +200,16 @@ impl Link {
                 repeated: false,
             });
             let now = Instant::now();
-            let Some(still) = &controller.still else {
-                if !due(taken, want, now, true) {
-                    continue;
-                }
-                if taken.sent.is_empty() {
-                    client.take_over(index)?;
-                }
-                client.set_colors(index, &want.colors)?;
-                taken.repeated = taken.sent == want.colors;
-                taken.sent = want.colors.clone();
-                taken.at = now;
+            if !due(taken, want, now) {
                 continue;
-            };
-            // Eine Farbe für alles: die aus der Mitte.
-            let Some(&middle) = want.colors.get(want.colors.len() / 2) else {
-                continue;
-            };
-            let one = Want {
-                colors: vec![middle],
-                every: want.every,
-            };
-            if due(taken, &one, now, false) {
-                client.set_still(index, still, middle)?;
-                taken.sent = one.colors;
-                taken.at = now;
             }
+            if taken.sent.is_empty() {
+                client.take_over(index)?;
+            }
+            client.set_colors(index, &want.colors)?;
+            taken.repeated = taken.sent == want.colors;
+            taken.sent = want.colors.clone();
+            taken.at = now;
         }
         Ok(())
     }
@@ -404,45 +385,16 @@ mod tests {
             at: start,
             repeated: false,
         };
-        assert!(due(&taken, &want, start, true));
+        assert!(due(&taken, &want, start));
         taken.sent = vec![Rgb(9, 9, 9)];
-        assert!(!due(&taken, &want, after(60), true));
-        assert!(due(&taken, &want, after(100), true));
+        assert!(!due(&taken, &want, after(60)));
+        assert!(due(&taken, &want, after(100)));
         taken.sent = want.colors.clone();
-        assert!(!due(&taken, &want, after(100), true));
-        assert!(due(&taken, &want, after(150), true));
+        assert!(!due(&taken, &want, after(100)));
+        assert!(due(&taken, &want, after(150)));
         taken.repeated = true;
-        assert!(!due(&taken, &want, after(1000), true));
-        assert!(due(&taken, &want, after(2000), true));
-    }
-
-    #[test]
-    fn the_mouse_gets_one_colour_through_its_mode_and_is_restored() {
-        let (address, packets) = crate::openrgb::tests::server();
-        let mut link = Link::new(&address);
-        let want = |colors: &[Rgb]| {
-            let want = Want {
-                colors: colors.to_vec(),
-                every: Duration::ZERO,
-            };
-            BTreeMap::from([("Logitech G203 Lightsync".to_string(), want)])
-        };
-        let next = || packets.recv_timeout(Duration::from_secs(2)).unwrap();
-        let (red, green, blue) = (Rgb(9, 0, 0), Rgb(0, 9, 0), Rgb(0, 0, 9));
-        for colors in [[red, green, blue], [red, green, blue], [red, blue, red]] {
-            link.show(&want(&colors));
-        }
-        link.show(&BTreeMap::new());
-        // Zweimal dieselbe Farbe geht nur einmal hinaus, ohne SETCUSTOMMODE.
-        for color in [[0, 9, 0, 0], [0, 0, 9, 0]] {
-            let (packet, data) = next();
-            assert_eq!((packet, &data[4..8]), (1101, &[1, 0, 0, 0][..]));
-            assert_eq!(&data[data.len() - 4..], color);
-        }
-        // Zurück in den Modus von vorher, mit den alten Farben.
-        let (packet, data) = next();
-        assert_eq!((packet, &data[4..8]), (1101, &[0, 0, 0, 0][..]));
-        assert_eq!(next().0, 1050);
+        assert!(!due(&taken, &want, after(1000)));
+        assert!(due(&taken, &want, after(2000)));
     }
 
     #[test]

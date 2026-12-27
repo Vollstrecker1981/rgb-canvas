@@ -76,7 +76,8 @@ sudo pacman -S openrgb
 4. Bei jedem Gerät **In den Raum**, dann oben **Licht steuern** einschalten. Beim Ausschalten
    bekommt jedes Gerät seinen vorherigen Modus zurück, soweit OpenRGB ihn kennt.
 
-Die Logitech G203 wird über ihren Modus "Static" angesteuert und zeigt deshalb eine einzige Farbe.
+Erscheint eine Logitech G203 in OpenRGB doppelt oder nimmt nur jeden zweiten Farbwechsel an: unter
+**Unterstützte Geräte** den Haken bei „Logitech HID++ 2.0“ entfernen und OpenRGB neu starten.
 
 Flackert ein Gerät, neben seinem Namen **schnell** auf **normal** oder **träge** stellen (Mäuse
 stehen von selbst auf **normal**).

@@ -59,7 +59,12 @@ impl Device {
             found.shape.clear();
         }
         self.info.leds = found.leds;
-        self.local = if found.shape.is_empty() {
+        // Drei Zonen einer Maus liegen links, hinten und rechts, nicht im Kreis.
+        self.local = if found.shape.is_empty() && self.info.kind == Kind::Mouse && found.leds == 3 {
+            self.info
+                .kind
+                .shaped_positions(&[[-0.38, 0.0], [0.0, 0.38], [0.38, 0.0]])
+        } else if found.shape.is_empty() {
             self.info.kind.led_positions(found.leds)
         } else {
             self.info.kind.shaped_positions(&found.shape)

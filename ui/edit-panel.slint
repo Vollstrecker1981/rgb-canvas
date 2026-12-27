@@ -1,0 +1,211 @@
+// Bedienfeld im Einrichten-Modus: Eigenschaften des Gewählten und die Teile zum Hinzufügen.
+import { Theme } from "theme.slint";
+import { Label, Button, Slider, FocusRing } from "widgets.slint";
+import { DeviceView, FurnitureView } from "types.slint";
+
+// Regler mit Beschriftung und Wert.
+component Setting inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> shown;
+    in property <float> value;
+    in property <float> minimum;
+    in property <float> maximum: 1;
+    callback changed(float);
+    spacing: 8px;
+    Label { text: root.label; color: Theme.muted; }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Slider {
+            label: root.label;
+            value: root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            changed(v) => { root.changed(v); }
+        }
+    }
+    Label { text: root.shown; width: 48px; }
+}
+
+component NameField inherits Rectangle {
+    in property <string> name;
+    callback edited(string);
+    width: 230px;
+    height: 32px;
+    border-radius: 5px;
+    background: Theme.raised;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.text : Theme.line;
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        color: Theme.text;
+        font-size: 15px;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: "Name des Geräts";
+        init => { self.text = root.name; }
+        edited => { root.edited(self.text); }
+    }
+    changed name => {
+        if (!input.has-focus) { input.text = root.name; }
+    }
+}
+
+export component EditPanel inherits VerticalLayout {
+    in property <[DeviceView]> devices;
+    in property <int> selected-device: -1;
+    in property <bool> has-furniture;
+    in property <FurnitureView> furniture;
+    in property <float> room-height;
+    in property <bool> can-undo;
+    in property <[string]> furniture-catalog;
+    in property <[string]> device-catalog;
+    callback add-furniture(int);
+    callback add-device(int);
+    callback set-height(float);
+    callback rotate(float);
+    callback resize(float);
+    callback resize-furniture(int, float);
+    callback rename(string);
+    callback delete-selected();
+    callback clear-furniture();
+    callback undo();
+    callback deselect();
+    property <int> tab: 0;
+    property <bool> confirm-clear;
+    property <bool> device-selected: selected-device >= 0 && selected-device < devices.length;
+    property <bool> anything: device-selected || has-furniture;
+
+    spacing: 10px;
+
+    HorizontalLayout {
+        height: 34px;
+        spacing: 10px;
+        // Bei jedem anderen Gerät ein neues Feld, damit kein alter Text stehen bleibt.
+        for i in root.device-selected ? [root.selected-device] : []: VerticalLayout {
+            alignment: center;
+            NameField {
+                name: root.devices[i].name;
+                edited(text) => { root.rename(text); }
+            }
+        }
+        if root.has-furniture: Label { text: root.furniture.name; font-weight: 600; }
+        Label {
+            text: root.anything ? "" : "Ziehe Möbel und Geräte an ihren Platz oder füge unten welche hinzu.";
+            color: Theme.muted;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.anything: Button { text: "Löschen"; clicked => { root.delete-selected(); } }
+        if root.anything: Button { text: "Auswahl aufheben"; clicked => { root.deselect(); } }
+        if !root.anything: Button {
+            text: root.confirm-clear ? "Wirklich alle entfernen?" : "Alle Möbel entfernen";
+            clicked => {
+                if (root.confirm-clear) { root.clear-furniture(); }
+                root.confirm-clear = !root.confirm-clear;
+            }
+        }
+        Button {
+            text: "Rückgängig";
+            opacity: root.can-undo ? 1 : 0.4;
+            clicked => { root.undo(); }
+        }
+    }
+
+    Rectangle {
+        height: 24px;
+        if root.device-selected: HorizontalLayout {
+            spacing: 20px;
+            Setting {
+                label: "Höhe";
+                shown: round(self.value * 100) + " cm";
+                value: root.devices[root.selected-device].height;
+                maximum: root.room-height;
+                changed(v) => { root.set-height(v); }
+            }
+            Setting {
+                label: "Drehung";
+                shown: round(self.value) + "°";
+                value: root.devices[root.selected-device].rotation;
+                maximum: 360;
+                changed(v) => { root.rotate(v); }
+            }
+            Setting {
+                label: "Größe";
+                shown: round(self.value * 100) + " %";
+                value: root.devices[root.selected-device].size;
+                minimum: 0.4;
+                maximum: 2.5;
+                changed(v) => { root.resize(v); }
+            }
+        }
+        if root.has-furniture: HorizontalLayout {
+            spacing: 14px;
+            Setting {
+                label: "Breite";
+                shown: round(self.value * 100) + " cm";
+                value: root.furniture.width;
+                minimum: 0.1;
+                maximum: 3;
+                changed(v) => { root.resize-furniture(0, v); }
+            }
+            Setting {
+                label: "Höhe";
+                shown: round(self.value * 100) + " cm";
+                value: root.furniture.height;
+                minimum: 0.1;
+                maximum: root.room-height;
+                changed(v) => { root.resize-furniture(1, v); }
+            }
+            Setting {
+                label: "Tiefe";
+                shown: round(self.value * 100) + " cm";
+                value: root.furniture.depth;
+                minimum: 0.02;
+                maximum: 2.5;
+                changed(v) => { root.resize-furniture(2, v); }
+            }
+            Setting {
+                label: "Über Boden";
+                shown: round(self.value * 100) + " cm";
+                value: root.furniture.elevation;
+                maximum: root.room-height;
+                changed(v) => { root.set-height(v); }
+            }
+            Setting {
+                label: "Drehung";
+                shown: round(self.value) + "°";
+                value: root.furniture.rotation;
+                maximum: 360;
+                changed(v) => { root.rotate(v); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        height: 68px;
+        spacing: 14px;
+        VerticalLayout {
+            spacing: 8px;
+            width: 80px;
+            Button { text: "Möbel"; current: root.tab == 0; clicked => { root.tab = 0; } }
+            Button { text: "Geräte"; current: root.tab == 1; clicked => { root.tab = 1; } }
+        }
+        // Zwei Reihen zu je sieben Teilen.
+        parts := Rectangle {
+            horizontal-stretch: 1;
+            property <[string]> names: root.tab == 0 ? root.furniture-catalog : root.device-catalog;
+            for name[i] in self.names: Button {
+                x: mod(i, 7) * (self.width + 6px);
+                y: floor(i / 7) * 38px;
+                width: (parts.width - 36px) / 7;
+                min-width: 0;
+                text: "+ " + name;
+                clicked => {
+                    if (root.tab == 0) { root.add-furniture(i); } else { root.add-device(i); }
+                }
+            }
+        }
+    }
+}

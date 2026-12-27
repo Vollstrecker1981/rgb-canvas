@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Label, Button, Slider, FocusRing } from "widgets.slint";
-import { EffectCard, DeviceView } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView } from "types.slint";
+import { EditPanel } from "edit-panel.slint";
 
 component EffectTile inherits Rectangle {
     in property <EffectCard> effect;
@@ -79,6 +80,20 @@ export component RoomPage inherits VerticalLayout {
     callback rotate(float);
     callback deselect();
     callback reset();
+    in property <bool> editing;
+    in property <bool> has-furniture;
+    in property <FurnitureView> furniture;
+    in property <bool> can-undo;
+    in property <[string]> furniture-catalog;
+    in property <[string]> device-catalog;
+    callback set-editing(bool);
+    callback add-furniture(int);
+    callback add-device(int);
+    callback resize-furniture(int, float);
+    callback rename(string);
+    callback delete-selected();
+    callback clear-furniture();
+    callback undo();
 
     padding: 20px;
     padding-top: 14px;
@@ -140,9 +155,20 @@ export component RoomPage inherits VerticalLayout {
         Label {
             x: 14px;
             y: parent.height - self.height - 10px;
-            text: "Geräte ziehen zum Verschieben, Hintergrund ziehen zum Drehen, Mausrad zum Zoomen";
+            text: (root.editing ? "Möbel und Geräte" : "Geräte") + " ziehen zum Verschieben, Hintergrund ziehen zum Drehen, Mausrad zum Zoomen";
             font-size: 13px;
             color: Theme.muted;
+        }
+        HorizontalLayout {
+            x: 10px;
+            y: 10px;
+            width: self.preferred-width;
+            height: 30px;
+            Button {
+                text: root.editing ? "Fertig eingerichtet" : "Einrichten";
+                current: root.editing;
+                clicked => { root.set-editing(!root.editing); }
+            }
         }
         HorizontalLayout {
             x: parent.width - self.preferred-width - 10px;
@@ -154,10 +180,12 @@ export component RoomPage inherits VerticalLayout {
             Button { text: "Von vorne"; clicked => { root.camera(1); } }
             Button { text: "Von oben"; clicked => { root.camera(2); } }
         }
-        FocusRing { shown: keys.has-focus && root.selected-device < 0; }
+        FocusRing { shown: keys.has-focus && root.selected-device < 0 && !root.has-furniture; }
         keys := FocusScope {
             width: 0;
             key-pressed(e) => {
+                if (e.modifiers.control && e.text == "z") { root.undo(); return accept; }
+                if (e.text == Key.Delete) { root.delete-selected(); return accept; }
                 if (e.text == Key.Return || e.text == " ") { root.cycle(1); return accept; }
                 if (e.text == Key.Escape) { root.deselect(); return accept; }
                 if (e.text == Key.LeftArrow) { root.nudge(-0.05, 0, 0); return accept; }
@@ -171,8 +199,30 @@ export component RoomPage inherits VerticalLayout {
         }
     }
 
+    if root.editing: EditPanel {
+        devices: root.devices;
+        selected-device: root.selected-device;
+        has-furniture: root.has-furniture;
+        furniture: root.furniture;
+        room-height: root.room-height;
+        can-undo: root.can-undo;
+        furniture-catalog: root.furniture-catalog;
+        device-catalog: root.device-catalog;
+        add-furniture(i) => { root.add-furniture(i); }
+        add-device(i) => { root.add-device(i); }
+        set-height(v) => { root.set-height(v); }
+        rotate(v) => { root.rotate(v); }
+        resize(v) => { root.resize(v); }
+        resize-furniture(a, v) => { root.resize-furniture(a, v); }
+        rename(n) => { root.rename(n); }
+        delete-selected => { root.delete-selected(); }
+        clear-furniture => { root.clear-furniture(); }
+        undo => { root.undo(); }
+        deselect => { root.deselect(); }
+    }
+
     // Einstellungen: entweder für das gewählte Gerät oder für den Effekt.
-    Rectangle {
+    if !root.editing: Rectangle {
         height: 34px;
         if root.selected-device >= 0: HorizontalLayout {
             spacing: 12px;
@@ -271,7 +321,7 @@ export component RoomPage inherits VerticalLayout {
         }
     }
 
-    strip := Rectangle {
+    if !root.editing: strip := Rectangle {
         height: 100px;
         for effect[i] in root.effects: EffectTile {
             x: i * (self.width + 10px);

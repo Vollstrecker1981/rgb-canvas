@@ -14,6 +14,8 @@ Entwurf der Oberfläche mit **simulierten Geräten**. Echte Hardware wird noch n
 - [ ] Dienst ohne Oberfläche (z. B. auf Proxmox)
 - [ ] MCP-Server und Home Assistant
 - [x] AppImage zum Herunterladen (Testversion)
+- [x] Einrichten: Möbel und Geräte hinzufügen, verschieben, löschen
+- [ ] Grundriss und Raumgröße einstellen
 
 ## Ausprobieren
 
@@ -38,6 +40,12 @@ chmod +x ~/Downloads/rgb-canvas-x86_64.AppImage
 ```bash
 SLINT_WGPU_CPU=1 ~/Downloads/rgb-canvas-x86_64.AppImage
 ```
+
+**Raum einrichten**
+
+Oben links auf **Einrichten**. Unten Möbel oder Geräte hinzufügen, in der Ansicht an den Platz
+ziehen. Was auf einem Möbelstück steht, wandert mit. *Entf* löscht das Gewählte, *Strg+Z* oder
+**Rückgängig** nimmt einen Schritt zurück. Mit **Fertig eingerichtet** sind die Möbel wieder fest.
 
 **Worauf beim Testen achten**
 

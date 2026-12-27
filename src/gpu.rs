@@ -282,7 +282,7 @@ mod tests {
         let mut renderer = Renderer::new(device.clone(), queue);
         let scene = Scene::new(FakeBackend.devices());
         let camera = Camera::preset(0);
-        let geometry = build(&scene, &camera, Some(0));
+        let geometry = build(&scene, &camera, Some(crate::editor::Selection::Device(0)));
         let image = renderer.render(&geometry, &camera, 640, 360);
         assert_eq!((image.width(), image.height()), (640, 360));
         let error = pollster::block_on(errors.pop());

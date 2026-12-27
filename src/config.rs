@@ -1,15 +1,16 @@
 //! Speichert Standorte und Lichteinstellungen zwischen zwei Starts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::DeviceInfo;
 use crate::control::Command;
 use crate::effects::{Effect, Rgb};
 use crate::engine::Scene;
-use crate::layout::Placement;
+use crate::layout::{Furniture, Kind, Placement};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeviceSettings {
@@ -17,6 +18,9 @@ pub struct DeviceSettings {
     pub yaw: f32,
     pub scale: f32,
     pub enabled: bool,
+    /// Nur bei selbst angelegten Geräten: Art und LED-Zahl zum Wiederherstellen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<(Kind, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,6 +32,11 @@ pub struct Settings {
     pub power: bool,
     /// Nach Gerätename. Geräte, die gerade fehlen, behalten ihren Eintrag.
     pub devices: BTreeMap<String, DeviceSettings>,
+    #[serde(default)]
+    pub removed: BTreeSet<String>,
+    /// Fehlt in Dateien der ersten Testversion: dann bleibt das Beispielzimmer.
+    #[serde(default)]
+    pub furniture: Option<Vec<Furniture>>,
 }
 
 impl Settings {
@@ -35,6 +44,7 @@ impl Settings {
     /// von Geräten, die gerade nicht da sind.
     pub fn capture(scene: &Scene, previous: Option<&Settings>) -> Settings {
         let mut devices = previous.map(|s| s.devices.clone()).unwrap_or_default();
+        devices.retain(|name, saved| saved.added.is_none() && !scene.removed.contains(name));
         for device in &scene.devices {
             let p = device.placement;
             devices.insert(
@@ -44,6 +54,10 @@ impl Settings {
                     yaw: p.yaw,
                     scale: p.scale,
                     enabled: device.enabled,
+                    added: device
+                        .info
+                        .added
+                        .then(|| (device.info.kind, scene.led_count_of(device))),
                 },
             );
         }
@@ -54,6 +68,8 @@ impl Settings {
             brightness: scene.brightness,
             power: scene.power,
             devices,
+            removed: scene.removed.clone(),
+            furniture: Some(scene.furniture.clone()),
         }
     }
 
@@ -65,6 +81,28 @@ impl Settings {
         scene.apply(Command::SetBrightness(self.brightness));
         scene.apply(Command::SetPower(self.power));
         let room = scene.room;
+        if let Some(furniture) = &self.furniture {
+            scene.furniture = furniture.clone();
+            scene.furniture.iter_mut().for_each(|f| f.limit(&room));
+        }
+        scene.removed = self.removed.clone();
+        scene
+            .devices
+            .retain(|d| !self.removed.contains(&d.info.name));
+        for (name, saved) in &self.devices {
+            let Some((kind, leds)) = saved.added else {
+                continue;
+            };
+            if !scene.devices.iter().any(|d| &d.info.name == name) {
+                scene.add_device(DeviceInfo {
+                    name: name.clone(),
+                    kind,
+                    leds: leds.clamp(1, 1000),
+                    placement: Placement::new(saved.position, saved.yaw),
+                    added: true,
+                });
+            }
+        }
         for device in &mut scene.devices {
             let Some(saved) = self.devices.get(&device.info.name) else {
                 continue;
@@ -177,6 +215,42 @@ mod tests {
     }
 
     #[test]
+    fn added_renamed_and_removed_devices_survive() {
+        let mut changed = scene();
+        let lamp = changed.new_device(Kind::Bulb);
+        assert!(changed.rename_device(lamp, "Flurlicht"));
+        assert!(!changed.rename_device(lamp, "Maus"));
+        assert!(changed.rename_device(0, "Meine Tastatur"));
+        changed.remove_device(1); // Maus
+        changed.furniture.truncate(2);
+        let saved = Settings::capture(&changed, Some(&Settings::capture(&scene(), None)));
+
+        let mut fresh = scene();
+        saved.apply(&mut fresh);
+        let names = |s: &Scene| {
+            let mut n: Vec<_> = s.devices.iter().map(|d| d.info.name.clone()).collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&fresh), names(&changed));
+        assert_eq!(fresh.furniture, changed.furniture);
+    }
+
+    #[test]
+    fn file_of_the_first_test_version_still_loads() {
+        let text = r#"{"effect":"Lava","color":[0,170,255],"speed":1.0,"brightness":0.5,
+            "power":true,"devices":{"Maus":{"position":[1.0,1.0,1.0],"yaw":0.0,
+            "scale":1.0,"enabled":true}}}"#;
+        let mut target = scene();
+        serde_json::from_str::<Settings>(text)
+            .unwrap()
+            .apply(&mut target);
+        assert_eq!(target.devices[1].placement.position, [1.0, 1.0, 1.0]);
+        assert_eq!(target.devices.len(), 10);
+        assert_eq!(target.furniture.len(), 10);
+    }
+
+    #[test]
     fn missing_devices_are_kept_and_wild_values_limited() {
         let mut saved = Settings::capture(&scene(), None);
         let far = DeviceSettings {
@@ -184,6 +258,7 @@ mod tests {
             yaw: 0.0,
             scale: 50.0,
             enabled: true,
+            added: None,
         };
         saved.devices.insert("Nicht angeschlossen".into(), far);
         saved.devices.insert("Maus".into(), far);

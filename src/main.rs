@@ -1,5 +1,6 @@
 //! Verbindet die Slint-Oberfläche mit der Engine.
 
+mod editor;
 mod gpu;
 mod view;
 
@@ -8,11 +9,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use editor::{Editor, Selection};
 use rgb_canvas::backend::FakeBackend;
 use rgb_canvas::config::{self, Settings};
 use rgb_canvas::control::Command;
 use rgb_canvas::effects::{Effect, Rgb};
 use rgb_canvas::engine::{self, Scene};
+use rgb_canvas::layout::{FurnitureKind, Kind};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{
     Color, ComponentHandle, GraphicsAPI, Image, Model, ModelRc, RenderingState, Rgb8Pixel,
@@ -47,23 +50,13 @@ fn preview(effect: Effect, t: f32, tint: Rgb) -> Image {
     Image::from_rgb8(buffer)
 }
 
-/// Was die Maus gerade zieht.
-#[derive(Clone, Copy)]
-enum Drag {
-    /// Kamera drehen; letzter Mausort.
-    Camera(f32, f32),
-    /// Gerät schieben; Abstand zwischen Gerätemitte und Griffpunkt.
-    Device(usize, glam::Vec3),
-}
-
 struct Ui {
     scene: Arc<Mutex<Scene>>,
     effects: Rc<VecModel<EffectCard>>,
     devices: Rc<VecModel<DeviceView>>,
     renderer: RefCell<Option<gpu::Renderer>>,
     camera: Cell<view::Camera>,
-    selected: Cell<Option<usize>>,
-    drag: Cell<Option<Drag>>,
+    editor: RefCell<Editor>,
 }
 
 /// Schreibt die Einstellungen, sobald sie sich geändert haben.
@@ -94,7 +87,8 @@ impl Ui {
         let (width, height) = (app.get_view_width(), app.get_view_height());
         let aspect = if height > 0.0 { width / height } else { 2.0 };
         let camera = self.camera.get();
-        app.set_selected_device(self.selected.get().map_or(-1, |i| i as i32));
+        self.show_selection(app, &scene);
+        let selected = self.editor.borrow().selected;
         if app.get_page() == 0 {
             // Nur die Vorschau des aktiven Effekts bewegt sich, der Rest steht still.
             let active = app.get_selected_effect() as usize;
@@ -120,7 +114,7 @@ impl Ui {
             let free = !taken
                 .iter()
                 .any(|&(x, y)| (x - label_x).abs() < column && (y - label_y).abs() < line);
-            let visible = label.is_some() && (free || self.selected.get() == Some(i));
+            let visible = label.is_some() && (free || selected == Some(Selection::Device(i)));
             if visible {
                 taken.push((label_x, label_y));
             }
@@ -141,6 +135,36 @@ impl Ui {
                 None => self.devices.push(view),
             }
         }
+        while self.devices.row_count() > scene.devices.len() {
+            self.devices.remove(scene.devices.len());
+        }
+    }
+
+    /// Was gewählt ist und wie groß es ist.
+    fn show_selection(&self, app: &AppWindow, scene: &Scene) {
+        let editor = self.editor.borrow();
+        let device = match editor.selected {
+            Some(Selection::Device(i)) if i < scene.devices.len() => Some(i),
+            _ => None,
+        };
+        let piece = match editor.selected {
+            Some(Selection::Furniture(i)) => scene.furniture.get(i),
+            _ => None,
+        };
+        app.set_editing(editor.editing);
+        app.set_can_undo(editor.can_undo());
+        app.set_selected_device(device.map_or(-1, |i| i as i32));
+        app.set_has_furniture(piece.is_some());
+        if let Some(f) = piece {
+            app.set_furniture(FurnitureView {
+                name: f.kind.name().into(),
+                rotation: f.yaw,
+                width: f.size[0],
+                height: f.size[1],
+                depth: f.size[2],
+                elevation: f.position[1],
+            });
+        }
     }
 
     fn draw_room(&self, app: &AppWindow, scene: &Scene) {
@@ -152,7 +176,7 @@ impl Ui {
         }
         if let Some(renderer) = self.renderer.borrow_mut().as_mut() {
             let camera = self.camera.get();
-            let geometry = view::build(scene, &camera, self.selected.get());
+            let geometry = view::build(scene, &camera, self.editor.borrow().selected);
             let texture = renderer.render(&geometry, &camera, width, height);
             match Image::try_from(texture) {
                 Ok(image) => app.set_room(image),
@@ -163,43 +187,6 @@ impl Ui {
 
     fn aspect(app: &AppWindow) -> f32 {
         app.get_view_width() / app.get_view_height().max(1.0)
-    }
-
-    fn press(&self, app: &AppWindow, scene: &Scene, x: f32, y: f32) {
-        let camera = self.camera.get();
-        let aspect = Self::aspect(app);
-        let hit = camera.pick(scene, x, y, aspect);
-        self.selected.set(hit);
-        self.drag.set(Some(match hit {
-            Some(i) => {
-                let center = glam::Vec3::from(scene.devices[i].placement.position);
-                let grip = camera.on_plane(x, y, aspect, center.y);
-                Drag::Device(i, grip.map_or(glam::Vec3::ZERO, |g| center - g))
-            }
-            None => Drag::Camera(x, y),
-        }));
-    }
-
-    fn drag(&self, app: &AppWindow, scene: &mut Scene, x: f32, y: f32) {
-        let mut camera = self.camera.get();
-        match self.drag.get() {
-            Some(Drag::Camera(last_x, last_y)) => {
-                camera.orbit(x - last_x, y - last_y);
-                self.camera.set(camera);
-                self.drag.set(Some(Drag::Camera(x, y)));
-            }
-            Some(Drag::Device(i, offset)) => {
-                let room = scene.room;
-                let placement = &mut scene.devices[i].placement;
-                let height = placement.position[1];
-                // Bei sehr flachem Blick liegt der Schnittpunkt weit weg; der Raum begrenzt.
-                if let Some(hit) = camera.on_plane(x, y, Self::aspect(app), height) {
-                    let delta = hit + offset - glam::Vec3::from(placement.position);
-                    placement.move_by([delta.x, 0.0, delta.z], &room);
-                }
-            }
-            None => {}
-        }
     }
 }
 
@@ -261,8 +248,7 @@ fn main() -> Result<(), slint::PlatformError> {
         devices: Rc::new(VecModel::default()),
         renderer: RefCell::new(None),
         camera: Cell::new(view::Camera::preset(0)),
-        selected: Cell::new(None),
-        drag: Cell::new(None),
+        editor: RefCell::new(Editor::default()),
     });
 
     // Die Grafikkarte steht erst bereit, wenn Slint das Fenster angelegt hat.
@@ -283,6 +269,15 @@ fn main() -> Result<(), slint::PlatformError> {
     app.set_palette(ModelRc::new(VecModel::from(
         PALETTE.iter().map(|&c| color(c)).collect::<Vec<_>>(),
     )));
+    let names = |list: Vec<&str>| {
+        ModelRc::new(VecModel::from(
+            list.into_iter()
+                .map(slint::SharedString::from)
+                .collect::<Vec<_>>(),
+        ))
+    };
+    app.set_furniture_catalog(names(FurnitureKind::ALL.iter().map(|k| k.name()).collect()));
+    app.set_device_catalog(names(Kind::ALL.iter().map(|k| k.name()).collect()));
     app.set_simulated(true);
     ui.refresh(&app);
 
@@ -329,10 +324,18 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     on!(on_press, |ui, app, scene, x, y| {
-        ui.press(&app, &scene, x, y);
+        let aspect = Ui::aspect(&app);
+        ui.editor
+            .borrow_mut()
+            .press(&scene, &ui.camera.get(), x, y, aspect);
     });
     on!(on_drag, |ui, app, scene, x, y| {
-        ui.drag(&app, &mut scene, x, y);
+        let aspect = Ui::aspect(&app);
+        let mut camera = ui.camera.get();
+        ui.editor
+            .borrow_mut()
+            .drag(&mut scene, &mut camera, x, y, aspect);
+        ui.camera.set(camera);
     });
     on!(on_zoom, |ui, app, scene, factor| {
         let mut camera = ui.camera.get();
@@ -342,44 +345,58 @@ fn main() -> Result<(), slint::PlatformError> {
     on!(on_camera, |ui, app, scene, preset| {
         ui.camera.set(view::Camera::preset(preset as usize));
     });
+    on!(on_set_editing, |ui, app, scene, editing| {
+        ui.editor.borrow_mut().set_editing(editing);
+    });
     on!(on_cycle_device, |ui, app, scene, step| {
-        let count = scene.devices.len() as i32;
-        let next = ui
-            .selected
-            .get()
-            .map_or(0, |i| (i as i32 + step).rem_euclid(count));
-        ui.selected.set((count > 0).then_some(next as usize));
+        ui.editor.borrow_mut().cycle(&scene, step);
     });
     on!(on_nudge_device, |ui, app, scene, x, y, z| {
-        let room = scene.room;
-        if let Some(d) = ui.selected.get().and_then(|i| scene.devices.get_mut(i)) {
-            d.placement.move_by([x, y, z], &room);
-        }
+        ui.editor
+            .borrow_mut()
+            .nudge(&mut scene, glam::Vec3::new(x, y, z));
     });
     on!(on_set_device_height, |ui, app, scene, height| {
-        let room = scene.room;
-        if let Some(d) = ui.selected.get().and_then(|i| scene.devices.get_mut(i)) {
-            let delta = height - d.placement.position[1];
-            d.placement.move_by([0.0, delta, 0.0], &room);
-        }
+        ui.editor.borrow_mut().set_height(&mut scene, height);
     });
     on!(on_resize_device, |ui, app, scene, factor| {
-        if let Some(d) = ui.selected.get().and_then(|i| scene.devices.get_mut(i)) {
-            d.placement.scale = factor;
-        }
+        ui.editor.borrow_mut().resize_device(&mut scene, factor);
+    });
+    on!(on_resize_furniture, |ui, app, scene, axis, value| {
+        ui.editor
+            .borrow_mut()
+            .resize_furniture(&mut scene, axis as usize, value);
     });
     on!(on_rotate_device, |ui, app, scene, degrees| {
-        if let Some(d) = ui.selected.get().and_then(|i| scene.devices.get_mut(i)) {
-            d.placement.yaw = degrees.round();
+        ui.editor.borrow_mut().rotate(&mut scene, degrees);
+    });
+    on!(on_add_furniture, |ui, app, scene, i| {
+        if let Some(&kind) = FurnitureKind::ALL.get(i as usize) {
+            ui.editor.borrow_mut().add_furniture(&mut scene, kind);
         }
+    });
+    on!(on_add_device, |ui, app, scene, i| {
+        if let Some(&kind) = Kind::ALL.get(i as usize) {
+            ui.editor.borrow_mut().add_device(&mut scene, kind);
+        }
+    });
+    on!(on_delete_selected, |ui, app, scene| {
+        ui.editor.borrow_mut().delete(&mut scene);
+    });
+    on!(on_clear_furniture, |ui, app, scene| {
+        ui.editor.borrow_mut().clear_furniture(&mut scene);
+    });
+    on!(on_rename_device, |ui, app, scene, name| {
+        ui.editor.borrow_mut().rename(&mut scene, &name);
+    });
+    on!(on_undo, |ui, app, scene| {
+        ui.editor.borrow_mut().undo(&mut scene);
     });
     on!(on_deselect, |ui, app, scene| {
-        ui.selected.set(None);
+        ui.editor.borrow_mut().select(None);
     });
     on!(on_reset_layout, |ui, app, scene| {
-        for d in &mut scene.devices {
-            d.placement = d.info.placement;
-        }
+        ui.editor.borrow_mut().reset_layout(&mut scene);
     });
     on!(on_enable_device, |ui, app, scene, i, on| {
         scene.apply(Command::EnableDevice(i as usize, on));

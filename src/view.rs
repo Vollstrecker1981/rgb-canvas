@@ -4,7 +4,9 @@
 use glam::{Mat4, Quat, Vec3, Vec4};
 use rgb_canvas::effects::Rgb;
 use rgb_canvas::engine::{Device, Scene};
-use rgb_canvas::layout::{Kind, Room};
+use rgb_canvas::layout::{Furniture, FurnitureKind, Kind, Room};
+
+use crate::editor::Selection;
 
 pub const MAX_LIGHTS: usize = 64;
 const FOV: f32 = 42.0;
@@ -122,6 +124,30 @@ impl Camera {
             .min_by(|a, b| (a.1, a.2).partial_cmp(&(b.1, b.2)).expect("endliche Werte"))
             .map(|(i, ..)| i)
     }
+
+    /// Das vorderste Möbelstück unter dem Mauszeiger.
+    pub fn pick_furniture(&self, scene: &Scene, x: f32, y: f32, aspect: f32) -> Option<usize> {
+        let (origin, direction) = self.ray(x, y, aspect);
+        scene
+            .furniture
+            .iter()
+            .enumerate()
+            .filter_map(|(i, piece)| {
+                // Strahl in die Lage des Stücks drehen, dann gegen den Quader prüfen.
+                let (center, half) = extent(piece);
+                let back = Quat::from_rotation_y(-piece.yaw.to_radians());
+                let (from, along) = (back * (origin - center), back * direction);
+                // Dünne Stücke etwas dicker, damit man sie trifft.
+                let half = half.max(Vec3::splat(0.04));
+                let a = (-half - from) / along;
+                let b = (half - from) / along;
+                let enter = a.min(b).max_element();
+                let leave = a.max(b).min_element();
+                (enter <= leave && leave > 0.0).then_some((i, enter))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
 }
 
 fn linear(Rgb(r, g, b): Rgb) -> Vec3 {
@@ -206,7 +232,7 @@ impl Builder {
     }
 }
 
-/// Raum mit Möbeln als Orientierung. Wände vor der Kamera bleiben offen.
+/// Boden und Wände. Wände vor der Kamera bleiben offen.
 fn room(b: &mut Builder, room: &Room, eye: Vec3) {
     let (w, h, d) = (room.width / 2.0, room.height, room.depth / 2.0);
     let v = Vec3::new;
@@ -220,34 +246,101 @@ fn room(b: &mut Builder, room: &Room, eye: Vec3) {
             b.quad(side, inward, gray(0.26), 0.0);
         }
     }
-    let mut block = |center: [f32; 3], size: [f32; 3], shade: f32| {
-        b.cuboid(center.into(), size.into(), Quat::IDENTITY, gray(shade), 0.0);
-    };
-    // Schreibtisch mit Monitor und PC-Gehäuse.
-    block([0.75, 0.73, -1.5], [1.9, 0.04, 0.75], 0.36);
-    for x in [-0.15, 1.65] {
-        block([x, 0.355, -1.5], [0.05, 0.71, 0.65], 0.2);
+}
+
+/// Ein Quader eines Möbelstücks, in Anteilen seiner Maße: Mitte (x, z -0.5..0.5,
+/// y 0..1), Kantenlängen und Grauwert.
+type Part = ([f32; 3], [f32; 3], f32);
+
+/// Vorne ist +z.
+fn parts(kind: FurnitureKind) -> Vec<Part> {
+    use FurnitureKind as K;
+    match kind {
+        K::Desk => vec![
+            ([0.0, 0.973, 0.0], [1.0, 0.054, 1.0], 0.36),
+            ([-0.47, 0.473, 0.0], [0.027, 0.946, 0.87], 0.2),
+            ([0.47, 0.473, 0.0], [0.027, 0.946, 0.87], 0.2),
+        ],
+        K::Table => {
+            let mut parts = vec![([0.0, 0.97, 0.0], [1.0, 0.06, 1.0], 0.36)];
+            for x in [-0.45, 0.45] {
+                for z in [-0.43, 0.43] {
+                    parts.push(([x, 0.47, z], [0.05, 0.94, 0.07], 0.2));
+                }
+            }
+            parts
+        }
+        K::Sofa => vec![
+            ([0.0, 0.27, 0.03], [1.0, 0.54, 0.94], 0.3),
+            ([0.0, 0.755, -0.395], [1.0, 0.49, 0.21], 0.28),
+        ],
+        K::Bed => vec![
+            ([0.0, 0.25, 0.0], [1.0, 0.5, 1.0], 0.24),
+            ([0.0, 0.56, 0.02], [0.94, 0.14, 0.94], 0.42),
+            ([0.0, 0.66, -0.34], [0.7, 0.08, 0.2], 0.55),
+            ([0.0, 0.5, -0.48], [1.0, 1.0, 0.04], 0.2),
+        ],
+        K::Wardrobe => vec![
+            ([0.0, 0.5, -0.02], [1.0, 1.0, 0.96], 0.24),
+            ([-0.252, 0.5, 0.47], [0.49, 0.96, 0.02], 0.3),
+            ([0.252, 0.5, 0.47], [0.49, 0.96, 0.02], 0.3),
+        ],
+        K::Shelf => {
+            let mut parts = vec![
+                ([-0.48, 0.5, 0.0], [0.04, 1.0, 1.0], 0.24),
+                ([0.48, 0.5, 0.0], [0.04, 1.0, 1.0], 0.24),
+                ([0.0, 0.5, -0.47], [1.0, 1.0, 0.06], 0.18),
+            ];
+            for i in 0..5 {
+                let y = 0.012 + i as f32 * 0.244;
+                parts.push(([0.0, y, 0.0], [0.94, 0.024, 0.96], 0.32));
+            }
+            parts
+        }
+        K::Dresser => vec![
+            ([0.0, 0.5, -0.01], [1.0, 1.0, 0.98], 0.24),
+            ([0.0, 0.5, 0.49], [0.94, 0.04, 0.02], 0.12),
+        ],
+        K::Tv => vec![([0.0, 0.5, 0.0], [1.0, 1.0, 1.0], 0.06)],
+        K::Monitor => vec![
+            ([0.0, 0.62, -0.02], [1.0, 0.76, 0.17], 0.07),
+            ([0.0, 0.16, -0.22], [0.07, 0.32, 0.2], 0.15),
+            ([0.0, 0.008, 0.0], [0.34, 0.016, 1.0], 0.15),
+        ],
+        K::PcCase => vec![([0.0, 0.5, 0.0], [1.0, 1.0, 1.0], 0.1)],
+        K::Piano => vec![
+            ([0.0, 0.5, -0.125], [1.0, 1.0, 0.75], 0.12),
+            ([0.0, 0.655, 0.35], [0.93, 0.073, 0.3], 0.55),
+        ],
+        K::Window => vec![
+            ([0.0, 0.02, 0.0], [1.0, 0.04, 1.0], 0.4),
+            ([0.0, 0.575, -0.455], [0.87, 0.85, 0.09], 0.45),
+        ],
+        K::Door => vec![
+            ([0.0, 0.5, -0.1], [1.0, 1.0, 0.8], 0.32),
+            ([0.34, 0.49, 0.4], [0.1, 0.02, 0.2], 0.6),
+        ],
     }
-    block([0.45, 1.14, -1.72], [0.82, 0.48, 0.03], 0.07);
-    block([0.45, 0.85, -1.76], [0.06, 0.2, 0.04], 0.15);
-    block([0.45, 0.755, -1.72], [0.28, 0.01, 0.18], 0.15);
-    block([1.45, 0.98, -1.58], [0.24, 0.46, 0.28], 0.1);
-    // Fenster mit Bank an der Rückwand.
-    block([-1.05, 1.5, -1.985], [1.0, 0.9, 0.02], 0.45);
-    block([-1.05, 0.91, -1.88], [1.15, 0.04, 0.22], 0.4);
-    // Fernseher links.
-    block([-2.47, 1.15, -0.3], [0.04, 0.68, 1.2], 0.06);
-    block([-2.25, 0.25, -0.3], [0.45, 0.5, 1.5], 0.24);
-    // Sofa.
-    block([-0.9, 0.22, 1.25], [1.8, 0.44, 0.8], 0.3);
-    block([-0.9, 0.62, 1.62], [1.8, 0.4, 0.18], 0.28);
-    // Regale unter den Stimmungslichtern.
-    for x in [-2.1, 2.15] {
-        block([x, 0.25, -1.65], [0.4, 0.5, 0.4], 0.24);
+}
+
+fn furnishing(b: &mut Builder, piece: &Furniture) {
+    let turn = Quat::from_rotation_y(piece.yaw.to_radians());
+    let size = Vec3::from(piece.size);
+    for (center, scale, shade) in parts(piece.kind) {
+        b.cuboid(
+            Vec3::from(piece.position) + turn * (size * Vec3::from(center)),
+            size * Vec3::from(scale),
+            turn,
+            gray(shade),
+            0.0,
+        );
     }
-    // Klavier rechts.
-    block([2.22, 0.55, 0.45], [0.45, 1.1, 1.45], 0.12);
-    block([1.93, 0.72, 0.45], [0.18, 0.08, 1.35], 0.55);
+}
+
+/// Mitte und halbe Maße eines Möbelstücks.
+fn extent(piece: &Furniture) -> (Vec3, Vec3) {
+    let half = Vec3::from(piece.size) / 2.0;
+    (Vec3::from(piece.position) + Vec3::Y * half.y, half)
 }
 
 fn turn_of(device: &Device) -> Quat {
@@ -400,7 +493,7 @@ fn lights(positions: &[Vec3], colors: &[Rgb], kind: Kind, out: &mut Vec<Light>) 
     }
 }
 
-pub fn build(scene: &Scene, camera: &Camera, selected: Option<usize>) -> Geometry {
+pub fn build(scene: &Scene, camera: &Camera, selected: Option<Selection>) -> Geometry {
     let eye = camera.eye();
     let forward = (camera.target - eye).normalize();
     let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -409,14 +502,24 @@ pub fn build(scene: &Scene, camera: &Camera, selected: Option<usize>) -> Geometr
     let mut halo = Vec::new();
     let mut lamps = Vec::new();
     room(&mut b, &scene.room, eye);
+    for (i, piece) in scene.furniture.iter().enumerate() {
+        furnishing(&mut b, piece);
+        if selected == Some(Selection::Furniture(i)) {
+            let (center, half) = extent(piece);
+            let turn = Quat::from_rotation_y(piece.yaw.to_radians());
+            outline(&mut b, center, half, turn);
+        }
+    }
     for (i, device) in scene.devices.iter().enumerate() {
         let positions: Vec<Vec3> = scene.led_positions(i).map(Vec3::from).collect();
         let colors = &scene.frame[i];
         body(&mut b, device);
         leds(&mut b, &mut halo, device, &positions, colors, right, up);
         lights(&positions, colors, device.info.kind, &mut lamps);
-        if selected == Some(i) {
-            outline(&mut b, device);
+        if selected == Some(Selection::Device(i)) {
+            let p = device.placement;
+            let half = Vec3::from(device.info.kind.size()) * p.scale / 2.0;
+            outline(&mut b, p.position.into(), half, turn_of(device));
         }
     }
     Geometry {
@@ -426,11 +529,9 @@ pub fn build(scene: &Scene, camera: &Camera, selected: Option<usize>) -> Geometr
     }
 }
 
-/// Weißer Drahtrahmen um das gewählte Gerät.
-fn outline(b: &mut Builder, device: &Device) {
-    let p = device.placement;
-    let turn = turn_of(device);
-    let half = Vec3::from(device.info.kind.size()) * p.scale / 2.0 + gray(0.025);
+/// Weißer Drahtrahmen um das Gewählte.
+fn outline(b: &mut Builder, center: Vec3, half: Vec3, turn: Quat) {
+    let half = half + gray(0.025);
     for axis in 0..3 {
         for (i, j) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
             let mut offset = Vec3::ZERO;
@@ -438,13 +539,7 @@ fn outline(b: &mut Builder, device: &Device) {
             offset[(axis + 2) % 3] = half[(axis + 2) % 3] * j;
             let mut edge = gray(0.006);
             edge[axis] = half[axis] * 2.0;
-            b.cuboid(
-                Vec3::from(p.position) + turn * offset,
-                edge,
-                turn,
-                gray(0.95),
-                1.0,
-            );
+            b.cuboid(center + turn * offset, edge, turn, gray(0.95), 1.0);
         }
     }
 }
@@ -482,12 +577,23 @@ mod tests {
     }
 
     #[test]
+    fn click_on_furniture_picks_it() {
+        let scene = scene();
+        let camera = Camera::preset(2);
+        // Von oben: die Mitte des Sofas liegt frei.
+        let (center, _) = extent(&scene.furniture[6]);
+        let (x, y) = camera.project(center, 2.0).unwrap();
+        assert_eq!(camera.pick_furniture(&scene, x, y, 2.0), Some(6));
+        assert_eq!(camera.pick_furniture(&scene, 0.01, 0.01, 2.0), None);
+    }
+
+    #[test]
     fn dark_scene_casts_no_light() {
         let mut scene = scene();
         assert!(!build(&scene, &Camera::preset(0), None).lights.is_empty());
         scene.power = false;
         scene.advance(0.0);
-        let dark = build(&scene, &Camera::preset(0), Some(0));
+        let dark = build(&scene, &Camera::preset(0), Some(Selection::Device(0)));
         assert!(dark.lights.is_empty() && dark.halo.is_empty());
     }
 }

@@ -10,6 +10,8 @@ pub struct DeviceInfo {
     pub leds: usize,
     /// Standort beim ersten Start.
     pub placement: Placement,
+    /// Von Hand hinzugefügt, nicht vom Backend gemeldet.
+    pub added: bool,
 }
 
 pub trait Backend: Send {
@@ -32,6 +34,7 @@ impl Backend for FakeBackend {
                 scale,
                 ..Placement::new(position, yaw)
             },
+            added: false,
         };
         vec![
             device(

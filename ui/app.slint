@@ -1,7 +1,7 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Label, Toggle, Slider, Button } from "widgets.slint";
-import { EffectCard, DeviceView } from "types.slint";
+import { EffectCard, DeviceView, FurnitureView } from "types.slint";
 import { RoomPage } from "room-page.slint";
 import { DevicesPage } from "devices-page.slint";
 import "fonts/Barlow-Regular.ttf";
@@ -9,7 +9,7 @@ import "fonts/Barlow-Medium.ttf";
 import "fonts/Barlow-SemiBold.ttf";
 import "fonts/Barlow-Bold.ttf";
 
-export { EffectCard, DeviceView }
+export { EffectCard, DeviceView, FurnitureView }
 
 export component AppWindow inherits Window {
     title: "rgb-canvas";
@@ -52,6 +52,20 @@ export component AppWindow inherits Window {
     callback rotate-device(float);
     callback deselect();
     callback reset-layout();
+    in property <bool> editing;
+    in property <bool> has-furniture;
+    in property <FurnitureView> furniture;
+    in property <bool> can-undo;
+    in property <[string]> furniture-catalog;
+    in property <[string]> device-catalog;
+    callback set-editing(bool);
+    callback add-furniture(int);
+    callback add-device(int);
+    callback resize-furniture(int, float);
+    callback rename-device(string);
+    callback delete-selected();
+    callback clear-furniture();
+    callback undo();
     callback enable-device(int, bool);
     callback identify-device(int);
 
@@ -133,6 +147,20 @@ export component AppWindow inherits Window {
             rotate(v) => { root.rotate-device(v); }
             deselect => { root.deselect(); }
             reset => { root.reset-layout(); }
+            editing: root.editing;
+            has-furniture: root.has-furniture;
+            furniture: root.furniture;
+            can-undo: root.can-undo;
+            furniture-catalog: root.furniture-catalog;
+            device-catalog: root.device-catalog;
+            set-editing(on) => { root.set-editing(on); }
+            add-furniture(i) => { root.add-furniture(i); }
+            add-device(i) => { root.add-device(i); }
+            resize-furniture(a, v) => { root.resize-furniture(a, v); }
+            rename(n) => { root.rename-device(n); }
+            delete-selected => { root.delete-selected(); }
+            clear-furniture => { root.clear-furniture(); }
+            undo => { root.undo(); }
         }
         if root.page == 1: DevicesPage {
             devices: root.devices;

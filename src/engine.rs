@@ -1,11 +1,12 @@
 //! Berechnet pro Bild die Farbe jeder LED.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::backend::{Backend, DeviceInfo};
 use crate::effects::{Effect, Rgb};
-use crate::layout::{Placement, Room, Vec3};
+use crate::layout::{self, Furniture, Kind, Placement, Room, Vec3};
 
 const FRAME: Duration = Duration::from_millis(33);
 const IDENTIFY_SECONDS: f32 = 2.0;
@@ -19,9 +20,24 @@ pub struct Device {
     identify_until: f32,
 }
 
+impl Device {
+    fn new(info: DeviceInfo) -> Self {
+        Device {
+            local: info.kind.led_positions(info.leds),
+            placement: info.placement,
+            info,
+            enabled: true,
+            identify_until: 0.0,
+        }
+    }
+}
+
 pub struct Scene {
     pub room: Room,
     pub devices: Vec<Device>,
+    pub furniture: Vec<Furniture>,
+    /// Namen entfernter Beispiel- bzw. Hardwaregeräte.
+    pub removed: BTreeSet<String>,
     pub effect: Effect,
     pub color: Rgb,
     pub speed: f32,
@@ -37,20 +53,13 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(infos: Vec<DeviceInfo>) -> Self {
-        let devices: Vec<Device> = infos
-            .into_iter()
-            .map(|info| Device {
-                local: info.kind.led_positions(info.leds),
-                placement: info.placement,
-                info,
-                enabled: true,
-                identify_until: 0.0,
-            })
-            .collect();
+        let devices: Vec<Device> = infos.into_iter().map(Device::new).collect();
         let mut scene = Scene {
             room: Room::default(),
             frame: Vec::new(),
             devices,
+            furniture: layout::example_furniture(),
+            removed: BTreeSet::new(),
             effect: Effect::Rainbow,
             color: Rgb(0, 170, 255),
             speed: 1.0,
@@ -71,6 +80,72 @@ impl Scene {
 
     pub fn led_count(&self, device: usize) -> usize {
         self.devices[device].local.len()
+    }
+
+    /// Ein von Hand hinzugefügtes Gerät; gibt seinen Platz in der Liste zurück.
+    pub fn add_device(&mut self, info: DeviceInfo) -> usize {
+        self.removed.remove(&info.name);
+        self.devices.push(Device::new(info));
+        self.advance(0.0);
+        self.devices.len() - 1
+    }
+
+    pub fn new_device(&mut self, kind: Kind) -> usize {
+        let name = self.free_name(kind.name());
+        let height = kind.default_height(&self.room);
+        self.add_device(DeviceInfo {
+            name,
+            kind,
+            leds: kind.default_leds(),
+            placement: Placement::new([0.0, height, 0.0], 0.0),
+            added: true,
+        })
+    }
+
+    /// `base`, oder mit der nächsten freien Nummer dahinter.
+    fn free_name(&self, base: &str) -> String {
+        let taken = |name: &str| self.devices.iter().any(|d| d.info.name == name);
+        let mut name = base.to_string();
+        let mut number = 2;
+        while taken(&name) {
+            name = format!("{base} {number}");
+            number += 1;
+        }
+        name
+    }
+
+    pub fn remove_device(&mut self, device: usize) {
+        if device >= self.devices.len() {
+            return;
+        }
+        let info = self.devices.remove(device).info;
+        if !info.added {
+            self.removed.insert(info.name);
+        }
+        self.advance(0.0);
+    }
+
+    /// Umbenennen. Leere und vergebene Namen werden abgelehnt. Ein umbenanntes
+    /// Gerät gilt als selbst angelegt, der alte Name als entfernt.
+    pub fn rename_device(&mut self, device: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.devices.iter().any(|d| d.info.name == name) {
+            return false;
+        }
+        let Some(d) = self.devices.get_mut(device) else {
+            return false;
+        };
+        if !d.info.added {
+            self.removed.insert(d.info.name.clone());
+            d.info.added = true;
+        }
+        self.removed.remove(name);
+        d.info.name = name.into();
+        true
+    }
+
+    pub fn led_count_of(&self, device: &Device) -> usize {
+        device.local.len()
     }
 
     /// Gerät kurz weiß blinken lassen, um es wiederzufinden.
